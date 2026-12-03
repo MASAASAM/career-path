@@ -1,0 +1,6 @@
+{
+  "name": "CareerForge AI — AIキャリア設計・就職活動スタジオ",
+  "description": "汎用スキルの発見からキャリアアイデンティティ構築、求職プラン作成、履歴書カスタマイズ、応募追跡、戦略的ネットワーキング、STAR面接対策、Gemini Live模擬面接まで12ステップを順番に実践でき、ローカルSQLite保存とJSON/CSV/SQLite入出力に対応したAIキャリア支援アプリ。",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
