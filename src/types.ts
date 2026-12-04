@@ -216,6 +216,14 @@ export interface FollowUpData {
   followUpChecklist: Array<{ id: string; item: string; done: boolean }>;
 }
 
+export interface AdvisorChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  stepId?: StepId;
+  timestamp: string;
+}
+
 export interface WorkspaceData {
   completedSteps: StepId[];
   experiences: ExperienceItem[];
@@ -234,6 +242,7 @@ export interface WorkspaceData {
   companyNotebooks: CompanyNotebook[];
   mockSessions: MockSession[];
   followUp: FollowUpData;
+  advisorChat: AdvisorChatMessage[];
 }
 
 export interface DatabaseStats {

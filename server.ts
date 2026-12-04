@@ -36,6 +36,7 @@ import {
 } from './server/db.ts';
 import {
   attachLiveInterviewBridge,
+  generateCareerCoachReply,
   generateCareerDreamerPaths,
   generateCompanyResearchNotebook,
   generateDiscoverSkills,
@@ -52,7 +53,7 @@ import {
   generateTailoredDocuments,
   generateTrackerAdvice,
 } from './server/gemini.ts';
-import { createEmptyWorkspace } from './src/constants/steps.ts';
+import { createEmptyWorkspace, STEPS } from './src/constants/steps.ts';
 import type { StepId, WorkspaceData } from './src/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -66,6 +67,7 @@ const ALLOWED_KV_KEYS = new Set([
   'strategicApproach',
   'interviewPrep',
   'followUp',
+  'advisorChat',
 ]);
 
 function asStr(val: unknown, maxLen = 10000): string {
@@ -476,6 +478,7 @@ async function startServer() {
         strategicApproach: { ...defaults.strategicApproach, ...(candidate.strategicApproach ?? {}) },
         interviewPrep: { ...defaults.interviewPrep, ...(candidate.interviewPrep ?? {}) },
         followUp: { ...defaults.followUp, ...(candidate.followUp ?? {}) },
+        advisorChat: Array.isArray(candidate.advisorChat) ? candidate.advisorChat : [],
         onlinePresence:
           candidate.onlinePresence && typeof candidate.onlinePresence === 'object' ? candidate.onlinePresence : {},
       };
@@ -977,6 +980,253 @@ async function startServer() {
       };
       setKv('followUp', updated);
       res.json({ workspace: getWorkspace(), stats: getDatabaseStats() });
+    } catch (err) {
+      res.status(500).json({ error: formatError(err) });
+    }
+  });
+
+  app.post('/api/ai/career-coach', async (req, res) => {
+    try {
+      const message = asStr(req.body?.message, 4000).trim();
+      if (!message) {
+        res.status(400).json({ error: '相談内容を入力してください。' });
+        return;
+      }
+
+      const rawStep = Number(req.body?.stepId);
+      const stepNumber = Number.isInteger(rawStep) && rawStep >= 1 && rawStep <= 12 ? rawStep : 1;
+      const includeWorkspaceData = Boolean(req.body?.includeWorkspaceData);
+      const stepInfo = STEPS.find((s) => s.id === stepNumber) ?? STEPS[0];
+      const workspace = getWorkspace();
+
+      let workspaceContext = '';
+      if (includeWorkspaceData) {
+        const clip = (text: string, max = 260) =>
+          text.length > max ? `${text.slice(0, max)}…` : text;
+
+        const sections: string[] = [
+          `完了ステップ: ${workspace.completedSteps.length}/12 (${workspace.completedSteps.join(', ') || 'なし'})`,
+        ];
+
+        if (workspace.experiences.length > 0) {
+          sections.push(
+            `[Step01 過去の経験]\n` +
+              workspace.experiences
+                .slice(0, 6)
+                .map(
+                  (e) =>
+                    `- ${e.title} (${e.organization || '組織未設定'} / ${e.period || '期間未設定'}): ${clip(
+                      e.description,
+                      160
+                    )} / 成果: ${clip(e.achievements, 180)}`
+                )
+                .join('\n')
+          );
+        }
+
+        if (workspace.skills.length > 0) {
+          sections.push(
+            `[Step01 汎用スキル]\n` +
+              workspace.skills
+                .slice(0, 10)
+                .map((s) => `- ${s.name} (${s.category}): ${clip(s.phrasing || s.evidence, 140)}`)
+                .join('\n')
+          );
+        }
+
+        if (
+          workspace.identity.targetRole ||
+          workspace.identity.targetIndustry ||
+          workspace.identity.selectedStatement
+        ) {
+          sections.push(
+            `[Step02 キャリアアイデンティティ]\n` +
+              `希望職種: ${workspace.identity.targetRole || '未設定'} / 希望業界: ${
+                workspace.identity.targetIndustry || '未設定'
+              }\n` +
+              `価値観: ${workspace.identity.coreValues || '未設定'}\n` +
+              `ステートメント: ${clip(workspace.identity.selectedStatement, 300)}\n` +
+              (workspace.identity.elevatorPitch
+                ? `30秒ピッチ: ${clip(workspace.identity.elevatorPitch, 240)}`
+                : '')
+          );
+        }
+
+        if (workspace.careerPaths.length > 0) {
+          sections.push(
+            `[Step03 キャリア探索候補]\n` +
+              workspace.careerPaths
+                .slice(0, 6)
+                .map(
+                  (p) =>
+                    `- ${p.bookmarked ? '★' : ''}${p.title} (${p.industry}): 適合理由=${clip(
+                      p.fitReason,
+                      120
+                    )} / ギャップ=${p.skillGaps.join('・')}`
+                )
+                .join('\n')
+          );
+        }
+
+        if (workspace.jobPlan.strategySummary || workspace.jobPlan.tasks.length > 0) {
+          const doneTasks = workspace.jobPlan.tasks.filter((t) => t.completed).length;
+          sections.push(
+            `[Step04 求職プラン]\n` +
+              `期間: ${workspace.jobPlan.timelineWeeks}週 / 週${workspace.jobPlan.weeklyHours}時間 / 状況: ${workspace.jobPlan.currentStatus}\n` +
+              `戦略: ${clip(workspace.jobPlan.strategySummary, 220)}\n` +
+              `タスク進捗: ${doneTasks}/${workspace.jobPlan.tasks.length}件完了`
+          );
+        }
+
+        if (workspace.documents.length > 0) {
+          sections.push(
+            `[Step05 企業別カスタマイズ書類]\n` +
+              workspace.documents
+                .slice(0, 4)
+                .map(
+                  (d) =>
+                    `- ${d.company} (${d.role}): 要約=${clip(d.resumeSummary, 160)} / キーワード=${d.atsKeywords
+                      .slice(0, 6)
+                      .join(', ')}`
+                )
+                .join('\n')
+          );
+        }
+
+        const presenceKeys = Object.keys(workspace.onlinePresence);
+        if (presenceKeys.length > 0) {
+          sections.push(
+            `[Step06 オンラインプレゼンス]\n` +
+              presenceKeys
+                .slice(0, 4)
+                .map((k) => {
+                  const p = workspace.onlinePresence[k];
+                  return `- ${k}: 見出し=${clip(p.headline, 100)} / 自己紹介=${clip(p.bio, 140)}`;
+                })
+                .join('\n')
+          );
+        }
+
+        if (workspace.applications.length > 0) {
+          sections.push(
+            `[Step07 応募状況トラッカー]\n` +
+              workspace.applications
+                .slice(0, 10)
+                .map(
+                  (a) =>
+                    `- ${a.company} (${a.role}) [${a.status} / 優先:${a.priority} / 経路:${a.platform} / 次回:${
+                      a.nextActionDate || '未定'
+                    }] ${clip(a.notes, 100)}`
+                )
+                .join('\n')
+          );
+        }
+
+        if (workspace.contacts.length > 0) {
+          sections.push(
+            `[Step08 ネットワーキング連絡先]\n` +
+              workspace.contacts
+                .slice(0, 6)
+                .map((c) => `- ${c.name} (${c.company} ${c.role} / ${c.relationship} / ${c.status}) ${clip(c.notes, 80)}`)
+                .join('\n')
+          );
+        }
+
+        if (workspace.strategicApproach.strategyOverview) {
+          sections.push(
+            `[Step09 ネットワーク拡大戦略]\n目標: ${workspace.strategicApproach.networkingGoal} / 方針: ${clip(
+              workspace.strategicApproach.strategyOverview,
+              200
+            )}`
+          );
+        }
+
+        if (workspace.interviewPrep.pitch1Min || workspace.interviewPrep.pitch3Min) {
+          sections.push(
+            `[Step10 面接プレゼン]\n形式: ${workspace.interviewPrep.selectedFormat}\n1分ピッチ: ${clip(
+              workspace.interviewPrep.pitch1Min,
+              180
+            )}`
+          );
+        }
+
+        if (workspace.starStories.length > 0) {
+          sections.push(
+            `[Step11 STAR回答ライブラリ]\n` +
+              workspace.starStories
+                .slice(0, 5)
+                .map((s) => `- Q: ${s.question} / 回答要約: ${clip(s.polishedAnswer || s.result, 160)}`)
+                .join('\n')
+          );
+        }
+
+        if (workspace.companyNotebooks.length > 0) {
+          sections.push(
+            `[Step11 企業調査ノート]\n` +
+              workspace.companyNotebooks
+                .slice(0, 4)
+                .map(
+                  (n) =>
+                    `- ${n.company} (${n.role}): メモ=${clip(n.userNotes, 100)} / 逆質問数=${n.reverseQuestions.length}件`
+                )
+                .join('\n')
+          );
+        }
+
+        if (workspace.mockSessions.length > 0) {
+          sections.push(
+            `[Step12 模擬面接履歴]\n` +
+              workspace.mockSessions
+                .slice(0, 3)
+                .map((m) => `- ${m.company} (${m.role} / ${m.mode}): 講評抜粋=${clip(m.feedbackMarkdown, 180)}`)
+                .join('\n')
+          );
+        }
+
+        if (workspace.followUp.company || workspace.followUp.reflectionNotes) {
+          sections.push(
+            `[Step12 フォローアップ]\n企業: ${workspace.followUp.company} (${workspace.followUp.role}) / 振り返り: ${clip(
+              workspace.followUp.reflectionNotes || workspace.followUp.interviewHighlights,
+              180
+            )}`
+          );
+        }
+
+        workspaceContext = sections.join('\n\n') || 'まだ各ステップにデータが登録されていません。';
+      }
+
+      const existingHistory = Array.isArray(workspace.advisorChat) ? workspace.advisorChat : [];
+
+      const result = await generateCareerCoachReply({
+        stepNumber,
+        stepTitle: stepInfo.title,
+        includeWorkspaceData,
+        workspaceContext,
+        history: existingHistory.map((m) => ({ role: m.role, text: m.text })),
+        message,
+      });
+
+      const now = new Date().toISOString();
+      const nextChat = [
+        ...existingHistory.slice(-40),
+        {
+          id: crypto.randomUUID(),
+          role: 'user' as const,
+          text: message,
+          stepId: stepNumber as StepId,
+          timestamp: now,
+        },
+        {
+          id: crypto.randomUUID(),
+          role: 'assistant' as const,
+          text: result.reply,
+          stepId: stepNumber as StepId,
+          timestamp: new Date().toISOString(),
+        },
+      ];
+
+      setKv('advisorChat', nextChat);
+      res.json({ reply: result.reply, workspace: getWorkspace(), stats: getDatabaseStats() });
     } catch (err) {
       res.status(500).json({ error: formatError(err) });
     }

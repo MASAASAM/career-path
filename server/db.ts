@@ -350,6 +350,7 @@ export function getWorkspace(): WorkspaceData {
     companyNotebooks,
     mockSessions,
     followUp: getKv('followUp', defaults.followUp),
+    advisorChat: getKv('advisorChat', defaults.advisorChat),
   };
 }
 
@@ -648,6 +649,7 @@ export function replaceEntireWorkspace(data: WorkspaceData): void {
     setKv('strategicApproach', payload.strategicApproach);
     setKv('interviewPrep', payload.interviewPrep);
     setKv('followUp', payload.followUp);
+    setKv('advisorChat', payload.advisorChat ?? []);
 
     for (const item of payload.experiences ?? []) upsertExperience(item);
     for (const item of payload.skills ?? []) upsertSkill(item);

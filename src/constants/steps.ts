@@ -188,5 +188,6 @@ export function createEmptyWorkspace(): WorkspaceData {
         { id: 'fu-4', item: '1週間以上連絡がない場合の丁寧な状況確認メールを準備する', done: false },
       ],
     },
+    advisorChat: [],
   };
 }

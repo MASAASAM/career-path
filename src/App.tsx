@@ -8,6 +8,7 @@ import {
   Menu,
   X,
 } from 'lucide-react';
+import { CareerAdvisorChat } from './components/CareerAdvisorChat.tsx';
 import { DataManagerModal } from './components/DataManagerModal.tsx';
 import { Step1Skills, Step2Identity, Step3CareerDreamer } from './components/steps/Phase1Steps.tsx';
 import { Step4JobPlan, Step5Documents, Step6OnlinePresence } from './components/steps/Phase2Steps.tsx';
@@ -363,6 +364,8 @@ export default function App() {
         onClose={() => setDataModalOpen(false)}
         onSync={handleSync}
       />
+
+      <CareerAdvisorChat activeStep={activeStep} workspace={workspace} onSync={handleSync} />
     </div>
   );
 }

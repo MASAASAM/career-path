@@ -812,6 +812,59 @@ export async function generateFollowUpEmails(payload: {
   return parseJsonStrict<{ thankYouEmail: string; checkInEmail: string }>(response.text);
 }
 
+export async function generateCareerCoachReply(payload: {
+  stepNumber: number;
+  stepTitle: string;
+  includeWorkspaceData: boolean;
+  workspaceContext: string;
+  history: Array<{ role: 'user' | 'assistant'; text: string }>;
+  message: string;
+}) {
+  const ai = getAiClient();
+  const contextBlock = payload.includeWorkspaceData
+    ? `【各ステップの入力内容（ユーザー許可済み・参照可）】
+${payload.workspaceContext}
+
+回答ルール:
+- 簡潔で読みやすい日本語（必要に応じ短い箇条書き・見出しを使用）で回答する。
+- 上記のユーザー入力内容（経歴・スキル・アイデンティティ・書類・応募先・STAR・調査ノート等）を具体的に踏まえ、すぐ次のアクションや改善に活かせるパーソナライズされたアドバイスを行う。
+- 情報が不足している場合は、一度に1〜2点だけ優しく確認する。`
+    : `【入力データの参照設定】
+ユーザーは各ステップの入力内容の参照をオフにしています。個人入力データは提供されていないため、一般的なキャリア・就職活動のアドバイスとして回答してください。もし入力内容に基づいた具体的な添削・提案が有効な場合は、「画面上部の『入力内容を参照する』にチェックを入れると、登録済みの経歴や書類を踏まえて具体的にアドバイスできます」と一言添えても構いません。
+
+回答ルール:
+- 簡潔で読みやすい日本語（必要に応じ短い箇条書き・見出しを使用）で回答する。`;
+
+  const systemInstruction = `あなたは「CareerForge AI」に常駐する専属AIキャリアコンサルタントです。
+現在ユーザーが取り組んでいるステップに合わせて、実践的で具体的、かつ温かく寄り添う日本語で相談に答えてください。
+
+【現在表示中のステップ】
+ステップ ${String(payload.stepNumber).padStart(2, '0')}：${payload.stepTitle}
+
+${contextBlock}`;
+
+  const contents = [
+    ...payload.history.slice(-16).map((m) => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: m.text }],
+    })),
+    {
+      role: 'user',
+      parts: [{ text: payload.message }],
+    },
+  ];
+
+  const response = await ai.models.generateContent({
+    model: TEXT_MODEL,
+    contents,
+    config: {
+      systemInstruction,
+    },
+  });
+
+  return { reply: (response.text ?? '').trim() };
+}
+
 // Gemini Live API WebSocket bridge for real-time voice mock interview
 export function attachLiveInterviewBridge(
   clientWs: WebSocket,
