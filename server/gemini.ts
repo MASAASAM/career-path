@@ -1,25 +1,139 @@
-import { GoogleGenAI, LiveServerMessage, Modality, Type } from '@google/genai';
+import { GenerateContentParameters, GenerateContentResponse, GoogleGenAI, LiveServerMessage, Modality, Type } from '@google/genai';
 import type { WebSocket } from 'ws';
 import type { GroundingSource, MockTurn } from '../src/types.ts';
 
 const TEXT_MODEL = 'gemini-4-hydrogen';
-const LIVE_MODEL = 'gemini-3.8-live';
+const FALLBACK_TEXT_MODEL = 'gemini-3.1-flash-lite';
+const LIVE_MODEL = 'gemini-4-live';
 
-function getAiClient(): GoogleGenAI {
+let cachedAi: GoogleGenAI | null = null;
+let cachedLiveAi: GoogleGenAI | null = null;
+let cachedApiKey: string | undefined;
+
+function getValidatedApiKey(): string {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     throw new Error(
       'GEMINI_API_KEY が設定されていません。Settings > Secrets パネルでAPIキーを確認してください。'
     );
   }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
+  return apiKey;
+}
+
+function syncClientCacheKey(apiKey: string): void {
+  if (cachedApiKey !== apiKey) {
+    cachedApiKey = apiKey;
+    cachedAi = null;
+    cachedLiveAi = null;
+  }
+}
+
+function getAiClient(): GoogleGenAI {
+  const apiKey = getValidatedApiKey();
+  syncClientCacheKey(apiKey);
+  if (!cachedAi) {
+    cachedAi = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
       },
-    },
-  });
+    });
+  }
+  return cachedAi;
+}
+
+// Live API (BidiGenerateContent) requires v1beta (@google/genai 3.x defaults to v1 and returns 404).
+function getLiveAiClient(): GoogleGenAI {
+  const apiKey = getValidatedApiKey();
+  syncClientCacheKey(apiKey);
+  if (!cachedLiveAi) {
+    cachedLiveAi = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedLiveAi;
+}
+
+function isTransientOverloadError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  const status =
+    typeof err === 'object' && err !== null && 'status' in err
+      ? Number((err as { status?: unknown }).status)
+      : 0;
+  return (
+    status === 503 ||
+    status === 500 ||
+    status === 504 ||
+    /\b503\b|UNAVAILABLE|high demand|overloaded|temporarily unavailable|DEADLINE_EXCEEDED/i.test(msg)
+  );
+}
+
+function formatFriendlyGeminiError(err: unknown): Error {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  if (isTransientOverloadError(err)) {
+    return new Error(
+      'AIモデルが一時的に混雑しています（503）。数秒ほど待ってからもう一度お試しください。'
+    );
+  }
+  if (/\b429\b|RESOURCE_EXHAUSTED|quota/i.test(msg)) {
+    return new Error(
+      'APIの利用上限（レート制限）に達しました。少し時間をおいてから再度お試しいただくか、Settings > Secrets でAPIキーをご確認ください。'
+    );
+  }
+  if (/\b403\b|PERMISSION_DENIED|API_KEY_INVALID/i.test(msg)) {
+    return new Error(
+      'Gemini APIキーの認証に失敗しました。Settings > Secrets パネルでAPIキーをご確認ください。'
+    );
+  }
+  return err instanceof Error ? err : new Error('AIリクエストの処理中にエラーが発生しました。');
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function callGenerateContent(
+  ai: GoogleGenAI,
+  params: GenerateContentParameters
+): Promise<GenerateContentResponse> {
+  const primaryModel = params.model;
+  const maxRetries = 2;
+  let lastErr: unknown;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await ai.models.generateContent(params);
+    } catch (err) {
+      lastErr = err;
+      if (!isTransientOverloadError(err) || attempt === maxRetries) {
+        break;
+      }
+      const backoffMs = 700 * (attempt + 1) + Math.floor(Math.random() * 350);
+      await sleep(backoffMs);
+    }
+  }
+
+  // If primary model is experiencing temporary 503 high demand, try the lightweight active model
+  if (isTransientOverloadError(lastErr) && primaryModel === TEXT_MODEL) {
+    try {
+      return await ai.models.generateContent({
+        ...params,
+        model: FALLBACK_TEXT_MODEL,
+      });
+    } catch (fallbackErr) {
+      lastErr = fallbackErr;
+    }
+  }
+
+  throw formatFriendlyGeminiError(lastErr);
 }
 
 function parseJsonStrict<T>(rawText: string | undefined): T {
@@ -48,7 +162,7 @@ ${JSON.stringify(payload.experiences, null, 2)}
 【補足・意識したい方向性】
 ${payload.focusNote || '特になし（幅広い可能性を重視）'}`;
 
-  const response = await ai.models.generateContent({
+  const response = await callGenerateContent(ai, {
     model: TEXT_MODEL,
     contents: prompt,
     config: {
@@ -115,7 +229,7 @@ ${JSON.stringify(payload.experiences, null, 2)}
 【生み出したいインパクト】${payload.desiredImpact || '事業成長とチーム成果の最大化'}
 【トーン】${payload.tone || '論理的・プロフェッショナル'}`;
 
-  const response = await ai.models.generateContent({
+  const response = await callGenerateContent(ai, {
     model: TEXT_MODEL,
     contents: prompt,
     config: {
@@ -178,7 +292,7 @@ ${JSON.stringify(payload.skills, null, 2)}
 【希望する働き方】${payload.workStyle || '柔軟に検討'}
 【重視する条件・優先事項】${payload.priorities || '成長性と裁量'}`;
 
-  const response = await ai.models.generateContent({
+  const response = await callGenerateContent(ai, {
     model: TEXT_MODEL,
     contents: prompt,
     config: {
@@ -239,7 +353,7 @@ export async function generateJobSearchPlan(payload: {
 【希望入社・開始時期】${payload.targetStartDate || '未定'}
 【現在の状況】${payload.currentStatus}`;
 
-  const response = await ai.models.generateContent({
+  const response = await callGenerateContent(ai, {
     model: TEXT_MODEL,
     contents: prompt,
     config: {
@@ -302,7 +416,7 @@ ${JSON.stringify(payload.experiences, null, 2)}
 【汎用スキル】
 ${JSON.stringify(payload.skills, null, 2)}`;
 
-  const response = await ai.models.generateContent({
+  const response = await callGenerateContent(ai, {
     model: TEXT_MODEL,
     contents: prompt,
     config: {
@@ -354,7 +468,7 @@ ${JSON.stringify(payload.experiences, null, 2)}
 【重視したいポイント】
 ${payload.goalNote || '採用担当者からのスカウト獲得と専門性の可視化'}`;
 
-  const response = await ai.models.generateContent({
+  const response = await callGenerateContent(ai, {
     model: TEXT_MODEL,
     contents: prompt,
     config: {
@@ -410,7 +524,7 @@ export async function generateTrackerAdvice(payload: {
 【現在の応募パイプライン】
 ${JSON.stringify(payload.applications, null, 2)}`;
 
-  const response = await ai.models.generateContent({
+  const response = await callGenerateContent(ai, {
     model: TEXT_MODEL,
     contents: prompt,
     config: {
@@ -447,7 +561,7 @@ export async function generateOutreachMessage(payload: {
 【自分のキャリアアイデンティティ】
 ${payload.identityStatement || '未設定'}`;
 
-  const response = await ai.models.generateContent({
+  const response = await callGenerateContent(ai, {
     model: TEXT_MODEL,
     contents: prompt,
     config: {
@@ -489,7 +603,7 @@ export async function generateNetworkingStrategy(payload: {
 【関心企業・業界メモ】${payload.targetCompaniesNote || '成長中のSaaS・テクノロジー企業'}
 【ネットワーキング目標】${payload.networkingGoal || '月4件のカジュアル面談・情報収集インタビューを実現'}`;
 
-  const response = await ai.models.generateContent({
+  const response = await callGenerateContent(ai, {
     model: TEXT_MODEL,
     contents: prompt,
     config: {
@@ -551,7 +665,7 @@ export async function generateInterviewPrep(payload: {
 【汎用スキル】${JSON.stringify(payload.skills, null, 2)}
 【主な経歴・実績】${JSON.stringify(payload.experiences, null, 2)}`;
 
-  const response = await ai.models.generateContent({
+  const response = await callGenerateContent(ai, {
     model: TEXT_MODEL,
     contents: prompt,
     config: {
@@ -599,7 +713,7 @@ export async function generateStarPolish(payload: {
 【A: 具体的な行動】${payload.action}
 【R: 成果・学び】${payload.result}`;
 
-  const response = await ai.models.generateContent({
+  const response = await callGenerateContent(ai, {
     model: TEXT_MODEL,
     contents: prompt,
     config: {
@@ -656,7 +770,7 @@ export async function generateCompanyResearchNotebook(payload: {
 4. 候補者の強みをどう接続できるか（アピール切り口）
 5. 面接で差がつく「逆質問」5選（最後に「---REVERSE_QUESTIONS---」の行を置き、その下に1行1質問で5つ列挙してください）`;
 
-  const response = await ai.models.generateContent({
+  const response = await callGenerateContent(ai, {
     model: TEXT_MODEL,
     contents: prompt,
     config: {
@@ -728,7 +842,7 @@ export async function generateMockInterviewTurn(payload: {
             : []),
         ];
 
-  const response = await ai.models.generateContent({
+  const response = await callGenerateContent(ai, {
     model: TEXT_MODEL,
     contents,
     config: {
@@ -764,7 +878,7 @@ ${transcriptText}
 3. 改善するとさらに良くなるポイント（具体的な言い換え例付き）
 4. 本番に向けた次の一歩`;
 
-  const response = await ai.models.generateContent({
+  const response = await callGenerateContent(ai, {
     model: TEXT_MODEL,
     contents: prompt,
     config: {
@@ -794,7 +908,7 @@ ${payload.careerSummary}
 - 汎用的な「人事」「現場マネージャー」「役員」の単なる言い換えにせず、候補者の業界・職種・強みやキャリア転換ポイントに即した専門性の高い3人（例：現場の専門領域リード、協働部門の責任者、事業・プロダクト統括責任者など）にする。
 - それぞれ明確に異なる評価観点・深掘りスタイルを持たせる。`;
 
-  const response = await ai.models.generateContent({
+  const response = await callGenerateContent(ai, {
     model: TEXT_MODEL,
     contents: prompt,
     config: {
@@ -856,7 +970,7 @@ export async function generateFollowUpEmails(payload: {
 【面接で印象に残った話題・確認できた点】${payload.interviewHighlights || 'チームの課題解決スタンスと今後の事業展開'}
 【自分の価値提案】${payload.identityStatement || '未設定'}`;
 
-  const response = await ai.models.generateContent({
+  const response = await callGenerateContent(ai, {
     model: TEXT_MODEL,
     contents: prompt,
     config: {
@@ -919,7 +1033,7 @@ ${contextBlock}`;
     },
   ];
 
-  const response = await ai.models.generateContent({
+  const response = await callGenerateContent(ai, {
     model: TEXT_MODEL,
     contents,
     config: {
@@ -935,9 +1049,9 @@ export function attachLiveInterviewBridge(
   clientWs: WebSocket,
   params: { company: string; role: string; persona: string; identityStatement: string }
 ): void {
-  let ai: GoogleGenAI;
+  let liveAi: GoogleGenAI;
   try {
-    ai = getAiClient();
+    liveAi = getLiveAiClient();
   } catch (err) {
     clientWs.send(
       JSON.stringify({
@@ -959,7 +1073,7 @@ export function attachLiveInterviewBridge(
 - 音声会話なので1回の発話は簡潔（20〜35秒程度）にしてください。
 - 候補者のキャリアアイデンティティ: ${params.identityStatement || '未設定'}`;
 
-  const sessionPromise = ai.live
+  const sessionPromise = liveAi.live
     .connect({
       model: LIVE_MODEL,
       config: {

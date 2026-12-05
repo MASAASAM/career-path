@@ -5,11 +5,14 @@ import {
   ArrowRight,
   Check,
   Database,
+  FileText,
   Menu,
   X,
 } from 'lucide-react';
 import { CareerAdvisorChat } from './components/CareerAdvisorChat.tsx';
 import { DataManagerModal } from './components/DataManagerModal.tsx';
+import { PdfExportModal } from './components/PdfExportModal.tsx';
+import { PrintableReport } from './components/PrintableReport.tsx';
 import { Step1Skills, Step2Identity, Step3CareerDreamer } from './components/steps/Phase1Steps.tsx';
 import { Step4JobPlan, Step5Documents, Step6OnlinePresence } from './components/steps/Phase2Steps.tsx';
 import { Step7Tracker, Step8Networking, Step9StrategicApproach } from './components/steps/Phase3Steps.tsx';
@@ -20,6 +23,7 @@ import {
 } from './components/steps/Phase4Steps.tsx';
 import { createEmptyWorkspace, PHASE_LABELS, STEPS } from './constants/steps.ts';
 import { fetchWorkspace, toggleStepDone, type WorkspaceResponse } from './lib/api.ts';
+import type { PdfExportOptions } from './lib/pdfExport.ts';
 import type { CustomInterviewerPersona, DatabaseStats, StepId, WorkspaceData } from './types.ts';
 
 export default function App() {
@@ -29,10 +33,24 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [dataModalOpen, setDataModalOpen] = useState(false);
+  const [pdfModalOpen, setPdfModalOpen] = useState(false);
+  const [printOptions, setPrintOptions] = useState<PdfExportOptions>({
+    scope: 'all',
+    skipEmptySteps: true,
+    includeTranscripts: true,
+  });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [includeWorkspaceData, setIncludeWorkspaceData] = useState(false);
   const [customPersonas, setCustomPersonas] = useState<CustomInterviewerPersona[]>([]);
   const [personasCacheKey, setPersonasCacheKey] = useState<string>('');
+
+  const handleRequestBrowserPrint = (options: PdfExportOptions) => {
+    setPrintOptions(options);
+    setPdfModalOpen(false);
+    window.setTimeout(() => {
+      window.print();
+    }, 120);
+  };
 
   const handleSync = (res: WorkspaceResponse) => {
     setWorkspace(res.workspace);
@@ -224,9 +242,10 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen bg-white text-slate-900 flex">
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:block w-[272px] shrink-0 sticky top-0 h-screen">{sidebarContent}</aside>
+    <>
+      <div className="min-h-screen bg-white text-slate-900 flex print:hidden">
+        {/* Desktop Sidebar */}
+        <aside className="hidden lg:block w-[272px] shrink-0 sticky top-0 h-screen">{sidebarContent}</aside>
 
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
@@ -265,14 +284,24 @@ export default function App() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setDataModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap shrink-0"
-          >
-            <Database className="w-3.5 h-3.5 text-blue-700" />
-            SQLite・入出力
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setPdfModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap shrink-0"
+            >
+              <FileText className="w-3.5 h-3.5 text-blue-700" />
+              PDF出力
+            </button>
+            <button
+              type="button"
+              onClick={() => setDataModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap shrink-0"
+            >
+              <Database className="w-3.5 h-3.5 text-blue-700" />
+              SQLite・入出力
+            </button>
+          </div>
         </header>
 
         {/* Workspace Viewport */}
@@ -377,6 +406,18 @@ export default function App() {
         stats={stats}
         onClose={() => setDataModalOpen(false)}
         onSync={handleSync}
+        onOpenPdfExport={() => {
+          setDataModalOpen(false);
+          setPdfModalOpen(true);
+        }}
+      />
+
+      <PdfExportModal
+        open={pdfModalOpen}
+        workspace={workspace}
+        activeStep={activeStep}
+        onClose={() => setPdfModalOpen(false)}
+        onRequestBrowserPrint={handleRequestBrowserPrint}
       />
 
       <CareerAdvisorChat
@@ -386,6 +427,9 @@ export default function App() {
         onChangeIncludeWorkspaceData={setIncludeWorkspaceData}
         onSync={handleSync}
       />
-    </div>
+      </div>
+
+      <PrintableReport workspace={workspace} options={printOptions} />
+    </>
   );
 }

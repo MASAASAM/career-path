@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { apiRequest, saveKvSection, type WorkspaceResponse } from '../../lib/api.ts';
 import { downloadTextFile } from '../../lib/csv.ts';
+import { exportWorkspaceToPdf } from '../../lib/pdfExport.ts';
 import type { PlanTask, TailoredDocument, WorkspaceData } from '../../types.ts';
 
 interface PhaseProps {
@@ -270,6 +271,7 @@ export function Step5Documents({ workspace, onSync, onError }: PhaseProps) {
   const [role, setRole] = useState('');
   const [jobDescription, setJobDescription] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
   const [activeDocId, setActiveDocId] = useState<string | null>(workspace.documents[0]?.id ?? null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
@@ -332,6 +334,20 @@ export function Step5Documents({ workspace, onSync, onError }: PhaseProps) {
   const exportDocMarkdown = (doc: TailoredDocument) => {
     const md = `# ${doc.company} — ${doc.role} 応募書類セット\n\n## 職務要約\n${doc.resumeSummary}\n\n## 職務経歴書アピール実績\n${doc.resumeBullets}\n\n## カバーレター・志望動機\n${doc.coverLetter}\n\n## 重要キーワード\n${doc.atsKeywords.join(', ')}\n`;
     downloadTextFile(`${doc.company}_${doc.role}_応募書類.md`, md, 'text/markdown;charset=utf-8');
+  };
+
+  const exportDocPdf = async (doc: TailoredDocument) => {
+    setPdfBusy(true);
+    try {
+      await exportWorkspaceToPdf(workspace, {
+        scope: 'document',
+        documentId: doc.id,
+      });
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'PDF出力に失敗しました。');
+    } finally {
+      setPdfBusy(false);
+    }
   };
 
   return (
@@ -433,14 +449,25 @@ export function Step5Documents({ workspace, onSync, onError }: PhaseProps) {
                   <h3 className="text-base font-semibold text-slate-900">{activeDoc.company}</h3>
                   <div className="text-xs text-slate-500">{activeDoc.role}</div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => exportDocMarkdown(activeDoc)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md whitespace-nowrap"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  Markdown出力
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={pdfBusy}
+                    onClick={() => exportDocPdf(activeDoc)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md whitespace-nowrap disabled:opacity-50"
+                  >
+                    {pdfBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                    PDF出力
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => exportDocMarkdown(activeDoc)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Markdown出力
+                  </button>
+                </div>
               </div>
 
               {activeDoc.atsKeywords.length > 0 && (

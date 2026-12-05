@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Database, Download, FileJson, HardDrive, RotateCcw, Sparkles, Upload, X } from 'lucide-react';
+import { Database, Download, FileJson, FileText, HardDrive, RotateCcw, Sparkles, Upload, X } from 'lucide-react';
 import { apiRequest, type WorkspaceResponse } from '../lib/api.ts';
 import type { DatabaseStats } from '../types.ts';
 
@@ -8,6 +8,7 @@ interface DataManagerModalProps {
   stats: DatabaseStats | null;
   onClose: () => void;
   onSync: (res: WorkspaceResponse) => void;
+  onOpenPdfExport?: () => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -16,7 +17,13 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export function DataManagerModal({ open, stats, onClose, onSync }: DataManagerModalProps) {
+export function DataManagerModal({
+  open,
+  stats,
+  onClose,
+  onSync,
+  onOpenPdfExport,
+}: DataManagerModalProps) {
   const jsonInputRef = useRef<HTMLInputElement>(null);
   const sqliteInputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -178,6 +185,32 @@ export function DataManagerModal({ open, stats, onClose, onSync }: DataManagerMo
           </section>
 
           <hr className="border-slate-200" />
+
+          {/* PDF Report Export */}
+          {onOpenPdfExport && (
+            <>
+              <section className="space-y-3">
+                <div className="flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-slate-700" />
+                  <h3 className="text-sm font-semibold text-slate-900">PDFレポート出力（A4・見切れ防止）</h3>
+                </div>
+                <p className="text-xs text-slate-600">
+                  全12ステップのまとめ、特定ステップ、またはステップ5の応募書類セットを、自動改ページ付きA4レイアウトでPDF出力します。
+                </p>
+                <div>
+                  <button
+                    type="button"
+                    onClick={onOpenPdfExport}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <FileText className="w-4 h-4" />
+                    PDF出力設定を開く
+                  </button>
+                </div>
+              </section>
+              <hr className="border-slate-200" />
+            </>
+          )}
 
           {/* JSON Backup & Restore */}
           <section className="space-y-3">
