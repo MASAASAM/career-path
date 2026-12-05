@@ -103,9 +103,89 @@ function formatError(err: unknown): string {
   return '予期しないエラーが発生しました。';
 }
 
+const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+function isLoopbackAddress(addr: string | undefined): boolean {
+  if (!addr) return false;
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+function getAllowedLocalHosts(port: number): Set<string> {
+  const hosts = new Set<string>([
+    `localhost:${port}`,
+    `127.0.0.1:${port}`,
+    `[::1]:${port}`,
+  ]);
+  if (port === 80) {
+    hosts.add('localhost');
+    hosts.add('127.0.0.1');
+    hosts.add('[::1]');
+  }
+  return hosts;
+}
+
+function isLocalOriginHeader(originHeader: string | undefined, expectedPort: number): boolean {
+  if (originHeader === undefined) return true;
+  try {
+    const parsed = new URL(originHeader);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    if (!LOCAL_HOSTNAMES.has(parsed.hostname.toLowerCase())) return false;
+    const effectivePort = parsed.port
+      ? Number(parsed.port)
+      : parsed.protocol === 'https:'
+        ? 443
+        : 80;
+    return effectivePort === expectedPort;
+  } catch {
+    return false;
+  }
+}
+
+function isLocalRequest(
+  req: http.IncomingMessage,
+  expectedPort: number,
+  allowedLocalHosts: Set<string>
+): boolean {
+  if (!isLoopbackAddress(req.socket?.remoteAddress)) return false;
+
+  const hostHeader = req.headers.host?.trim().toLowerCase();
+  if (!hostHeader || !allowedLocalHosts.has(hostHeader)) return false;
+
+  if (!isLocalOriginHeader(req.headers.origin, expectedPort)) return false;
+
+  const forwardedFor = req.headers['x-forwarded-for'];
+  if (forwardedFor) {
+    const firstIp = (Array.isArray(forwardedFor) ? forwardedFor[0] : forwardedFor)
+      .split(',')[0]
+      ?.trim();
+    if (!isLoopbackAddress(firstIp)) return false;
+  }
+
+  return true;
+}
+
 async function startServer() {
+  const PORT = Number(process.env.PORT) || 3000;
+  const isHostedRuntime = Boolean(
+    process.env.K_SERVICE || process.env.K_REVISION || process.env.APPLET_ID
+  );
+  const localOnlyMode = !isHostedRuntime && process.env.ALLOW_REMOTE_ACCESS !== 'true';
+  const HOST = localOnlyMode ? '127.0.0.1' : (process.env.HOST || '0.0.0.0');
+  const allowedLocalHosts = getAllowedLocalHosts(PORT);
+
   const app = express();
   const server = http.createServer(app);
+
+  if (localOnlyMode) {
+    app.use((req, res, next) => {
+      if (!isLocalRequest(req, PORT, allowedLocalHosts)) {
+        res.status(403).json({ error: 'ローカル環境からのアクセスのみ許可されています。' });
+        return;
+      }
+      next();
+    });
+  }
 
   app.use(express.json({ limit: '15mb' }));
 
@@ -113,6 +193,12 @@ async function startServer() {
   const wss = new WebSocketServer({ noServer: true });
 
   server.on('upgrade', (request, socket, head) => {
+    if (localOnlyMode && !isLocalRequest(request, PORT, allowedLocalHosts)) {
+      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
     try {
       const reqUrl = new URL(request.url ?? '/', `http://${request.headers.host || 'localhost'}`);
       if (reqUrl.pathname === '/api/live-interview') {
@@ -1329,9 +1415,9 @@ async function startServer() {
     });
   }
 
-  const PORT = Number(process.env.PORT) || 3000;
-  server.listen(PORT, '0.0.0.0', () => {
-    console.log(`CareerForge AI server listening on http://0.0.0.0:${PORT}`);
+  server.listen(PORT, HOST, () => {
+    const modeLabel = localOnlyMode ? ' (local-only mode)' : '';
+    console.log(`CareerForge AI server listening on http://${HOST}:${PORT}${modeLabel}`);
   });
 }
 
