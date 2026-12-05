@@ -205,6 +205,13 @@ export interface MockSession {
   createdAt: string;
 }
 
+export interface CustomInterviewerPersona {
+  id: string;
+  label: string;
+  focus: string;
+  questioningStyle: string;
+}
+
 export interface FollowUpData {
   company: string;
   role: string;

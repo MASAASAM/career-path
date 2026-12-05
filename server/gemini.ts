@@ -775,6 +775,71 @@ ${transcriptText}
   return { feedbackMarkdown: (response.text ?? '').trim() };
 }
 
+export async function generateInterviewerPersonas(payload: {
+  company: string;
+  role: string;
+  careerSummary: string;
+}) {
+  const ai = getAiClient();
+  const prompt = `以下の候補者のこれまでのキャリア・スキル・志向性および志望ポジションを踏まえ、この候補者の面接本番で実際に登場しそうな「職種・キャリアに沿ったリアルな面接官ペルソナ」をちょうど3タイプ設計してください。
+
+【想定企業・ポジション】
+企業: ${payload.company || '未指定'}
+ポジション: ${payload.role || '候補者の経歴・希望職種に適合するポジション'}
+
+【候補者のこれまでのキャリア・入力データ】
+${payload.careerSummary}
+
+条件:
+- 汎用的な「人事」「現場マネージャー」「役員」の単なる言い換えにせず、候補者の業界・職種・強みやキャリア転換ポイントに即した専門性の高い3人（例：現場の専門領域リード、協働部門の責任者、事業・プロダクト統括責任者など）にする。
+- それぞれ明確に異なる評価観点・深掘りスタイルを持たせる。`;
+
+  const response = await ai.models.generateContent({
+    model: TEXT_MODEL,
+    contents: prompt,
+    config: {
+      systemInstruction:
+        '自然で実務的な日本語で、ちょうど3つの面接官ペルソナを指定JSONスキーマで出力してください。',
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          personas: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                label: {
+                  type: Type.STRING,
+                  description: 'プルダウンに表示する簡潔な面接官タイプ名（20〜35文字程度）',
+                },
+                focus: {
+                  type: Type.STRING,
+                  description: 'この面接官が重視する評価観点・確認したい実務力（50〜90文字）',
+                },
+                questioningStyle: {
+                  type: Type.STRING,
+                  description: '質問の進め方・口調・深掘りの特徴（50〜90文字）',
+                },
+              },
+              required: ['label', 'focus', 'questioningStyle'],
+            },
+          },
+        },
+        required: ['personas'],
+      },
+    },
+  });
+
+  const parsed = parseJsonStrict<{
+    personas: Array<{ label: string; focus: string; questioningStyle: string }>;
+  }>(response.text);
+
+  return {
+    personas: (parsed.personas ?? []).slice(0, 3),
+  };
+}
+
 export async function generateFollowUpEmails(payload: {
   company: string;
   role: string;

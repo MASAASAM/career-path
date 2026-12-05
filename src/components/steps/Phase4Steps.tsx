@@ -11,6 +11,7 @@ import {
   MicOff,
   PhoneOff,
   Plus,
+  RefreshCw,
   Send,
   Sparkles,
   Square,
@@ -18,7 +19,13 @@ import {
   Volume2,
 } from 'lucide-react';
 import { apiRequest, saveKvSection, type WorkspaceResponse } from '../../lib/api.ts';
-import type { CompanyNotebook, MockTurn, StarStory, WorkspaceData } from '../../types.ts';
+import type {
+  CompanyNotebook,
+  CustomInterviewerPersona,
+  MockTurn,
+  StarStory,
+  WorkspaceData,
+} from '../../types.ts';
 import { SimpleMarkdown } from '../SimpleMarkdown.tsx';
 
 interface PhaseProps {
@@ -26,6 +33,19 @@ interface PhaseProps {
   onSync: (res: WorkspaceResponse) => void;
   onError: (msg: string) => void;
 }
+
+interface Step12Props extends PhaseProps {
+  includeWorkspaceData: boolean;
+  customPersonas: CustomInterviewerPersona[];
+  personasCacheKey: string;
+  onUpdateCustomPersonas: (personas: CustomInterviewerPersona[], cacheKey: string) => void;
+}
+
+const DEFAULT_PERSONAS = [
+  '丁寧で構造的な人事・採用責任者',
+  '実績を鋭く深掘りする現場マネージャー',
+  '視座とカルチャーを問う役員・最終面接官',
+];
 
 const INTERVIEW_FORMATS = [
   'オンライン個人面接（構造化・行動面接）',
@@ -782,14 +802,23 @@ export function Step11StarAndResearch({ workspace, onSync, onError }: PhaseProps
 // ============================================================
 // STEP 12: Gemini Live 模擬面接 & フォローアップ戦略
 // ============================================================
-export function Step12MockAndFollowUp({ workspace, onSync, onError }: PhaseProps) {
+export function Step12MockAndFollowUp({
+  workspace,
+  onSync,
+  onError,
+  includeWorkspaceData,
+  customPersonas,
+  personasCacheKey,
+  onUpdateCustomPersonas,
+}: Step12Props) {
   const [activeTab, setActiveTab] = useState<'mock' | 'followup'>('mock');
   const [mockMode, setMockMode] = useState<'live-voice' | 'text-chat'>('live-voice');
 
   // Mock Interview Setup
   const [company, setCompany] = useState(workspace.applications[0]?.company ?? '');
   const [role, setRole] = useState(workspace.applications[0]?.role ?? workspace.identity.targetRole ?? '');
-  const [persona, setPersona] = useState('丁寧で構造的な人事・採用責任者');
+  const [persona, setPersona] = useState(DEFAULT_PERSONAS[0]);
+  const [personasLoading, setPersonasLoading] = useState(false);
   const [transcript, setTranscript] = useState<MockTurn[]>([]);
   const [feedback, setFeedback] = useState('');
   const [chatInput, setChatInput] = useState('');
@@ -813,6 +842,80 @@ export function Step12MockAndFollowUp({ workspace, onSync, onError }: PhaseProps
   const [followUp, setFollowUp] = useState(workspace.followUp);
   const [fuLoading, setFuLoading] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+
+  const careerFingerprint = [
+    workspace.experiences.map((e) => `${e.id}:${e.title}`).join(','),
+    workspace.skills.map((s) => s.name).join(','),
+    workspace.identity.targetRole,
+    workspace.identity.targetIndustry,
+    workspace.identity.selectedStatement.slice(0, 60),
+    workspace.careerPaths
+      .filter((p) => p.bookmarked)
+      .map((p) => p.title)
+      .join(','),
+    workspace.applications.map((a) => `${a.company}:${a.role}`).join(','),
+  ].join('|');
+
+  const fetchTailoredPersonas = async (forceKey: string) => {
+    setPersonasLoading(true);
+    try {
+      const res = await apiRequest<{ personas: CustomInterviewerPersona[] }>('/api/ai/interviewer-personas', {
+        method: 'POST',
+        body: JSON.stringify({ company, role }),
+      });
+      onUpdateCustomPersonas(res.personas ?? [], forceKey);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'キャリアに合わせた面接官タイプの生成に失敗しました。');
+    } finally {
+      setPersonasLoading(false);
+    }
+  };
+
+  // Auto-generate 3 career-tailored interviewer personas when Mock Interview is opened and opt-in is ON
+  useEffect(() => {
+    if (!includeWorkspaceData || activeTab !== 'mock') return;
+    if (customPersonas.length > 0 && personasCacheKey === careerFingerprint) return;
+
+    let cancelled = false;
+    setPersonasLoading(true);
+    apiRequest<{ personas: CustomInterviewerPersona[] }>('/api/ai/interviewer-personas', {
+      method: 'POST',
+      body: JSON.stringify({ company, role }),
+    })
+      .then((res) => {
+        if (!cancelled) {
+          onUpdateCustomPersonas(res.personas ?? [], careerFingerprint);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          onError(err instanceof Error ? err.message : 'キャリアに合わせた面接官タイプの生成に失敗しました。');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setPersonasLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [includeWorkspaceData, activeTab, careerFingerprint]);
+
+  // Reset to a default persona if opt-in is turned OFF while a custom persona was selected
+  useEffect(() => {
+    if (!includeWorkspaceData && !DEFAULT_PERSONAS.includes(persona)) {
+      setPersona(DEFAULT_PERSONAS[0]);
+    }
+  }, [includeWorkspaceData, persona]);
+
+  const selectedCustomPersona = includeWorkspaceData
+    ? customPersonas.find((p) => p.id === persona) ?? null
+    : null;
+
+  const activePersonaLabel = selectedCustomPersona ? selectedCustomPersona.label : persona;
+  const activePersonaPrompt = selectedCustomPersona
+    ? `${selectedCustomPersona.label}（評価観点: ${selectedCustomPersona.focus} / 質問スタイル: ${selectedCustomPersona.questioningStyle}）`
+    : persona;
 
   useEffect(() => {
     setFollowUp(workspace.followUp);
@@ -919,7 +1022,7 @@ export function Step12MockAndFollowUp({ workspace, onSync, onError }: PhaseProps
       nextStartTimeRef.current = outputCtx.currentTime;
 
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const qs = new URLSearchParams({ company, role, persona });
+      const qs = new URLSearchParams({ company, role, persona: activePersonaPrompt });
       const ws = new WebSocket(`${protocol}//${window.location.host}/api/live-interview?${qs.toString()}`);
       wsRef.current = ws;
 
@@ -1010,7 +1113,7 @@ export function Step12MockAndFollowUp({ workspace, onSync, onError }: PhaseProps
     try {
       const res = await apiRequest<{ reply: string }>('/api/ai/mock-chat', {
         method: 'POST',
-        body: JSON.stringify({ company, role, persona, history: [] }),
+        body: JSON.stringify({ company, role, persona: activePersonaPrompt, history: [] }),
       });
       setTranscript([{ role: 'interviewer', text: res.reply, timestamp: new Date().toISOString() }]);
     } catch (err) {
@@ -1037,7 +1140,7 @@ export function Step12MockAndFollowUp({ workspace, onSync, onError }: PhaseProps
         body: JSON.stringify({
           company,
           role,
-          persona,
+          persona: activePersonaPrompt,
           history: transcript,
           userMessage: userMsg,
         }),
@@ -1060,7 +1163,7 @@ export function Step12MockAndFollowUp({ workspace, onSync, onError }: PhaseProps
     try {
       const fb = await apiRequest<{ feedbackMarkdown: string }>('/api/ai/mock-feedback', {
         method: 'POST',
-        body: JSON.stringify({ company, role, persona, transcript }),
+        body: JSON.stringify({ company, role, persona: activePersonaPrompt, transcript }),
       });
       setFeedback(fb.feedbackMarkdown);
       const saved = await apiRequest<WorkspaceResponse>('/api/mock-sessions', {
@@ -1069,7 +1172,7 @@ export function Step12MockAndFollowUp({ workspace, onSync, onError }: PhaseProps
           company: company || '志望企業',
           role: role || '募集ポジション',
           mode: mockMode,
-          persona,
+          persona: activePersonaLabel,
           transcript,
           feedbackMarkdown: fb.feedbackMarkdown,
         }),
@@ -1179,18 +1282,78 @@ export function Step12MockAndFollowUp({ workspace, onSync, onError }: PhaseProps
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">面接官タイプ</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-medium text-slate-700">面接官タイプ</label>
+                {includeWorkspaceData && (
+                  <button
+                    type="button"
+                    disabled={personasLoading}
+                    onClick={() => fetchTailoredPersonas(careerFingerprint)}
+                    className="inline-flex items-center gap-1 text-[11px] text-blue-700 hover:underline disabled:opacity-50"
+                  >
+                    {personasLoading ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-3 h-3" />
+                    )}
+                    {personasLoading ? 'キャリアから生成中...' : '3タイプ再生成'}
+                  </button>
+                )}
+              </div>
               <select
                 value={persona}
                 onChange={(e) => setPersona(e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
               >
-                <option value="丁寧で構造的な人事・採用責任者">丁寧で構造的な人事・採用責任者</option>
-                <option value="実績を鋭く深掘りする現場マネージャー">実績を鋭く深掘りする現場マネージャー</option>
-                <option value="視座とカルチャーを問う役員・最終面接官">視座とカルチャーを問う役員・最終面接官</option>
+                <optgroup label="標準の面接官タイプ">
+                  {DEFAULT_PERSONAS.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </optgroup>
+                {includeWorkspaceData && customPersonas.length > 0 && (
+                  <optgroup label="あなたのキャリアに沿った面接官タイプ（AI追加）">
+                    {customPersonas.map((cp) => (
+                      <option key={cp.id} value={cp.id}>
+                        {cp.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             </div>
           </section>
+
+          {includeWorkspaceData ? (
+            selectedCustomPersona ? (
+              <div className="px-4 py-3 bg-slate-50 border border-slate-200 rounded-md text-xs text-slate-700 space-y-1">
+                <div className="font-semibold text-slate-900">
+                  選択中のカスタム面接官：{selectedCustomPersona.label}
+                </div>
+                <div>
+                  <span className="font-medium text-slate-800">評価観点：</span>
+                  {selectedCustomPersona.focus}
+                </div>
+                <div>
+                  <span className="font-medium text-slate-800">質問スタイル：</span>
+                  {selectedCustomPersona.questioningStyle}
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-slate-500">
+                {personasLoading
+                  ? '各ステップの入力内容をもとに、あなたのキャリア・職種に適した面接官タイプを3種類生成しています...'
+                  : customPersonas.length > 0
+                  ? `あなたのキャリアに沿った面接官タイプ ${customPersonas.length} 種類が「面接官タイプ」プルダウンに追加されています。`
+                  : null}
+              </p>
+            )
+          ) : (
+            <p className="text-xs text-slate-500">
+              右下の「AIキャリア相談」チャットで「各ステップの入力内容を読み取ってアドバイスに活用する」をONにすると、あなたのキャリアに沿った面接官タイプが3種類自動で追加されます。
+            </p>
+          )}
 
           {/* Mode Toggle & Action Controls */}
           <section className="flex flex-wrap items-center justify-between gap-4 border-y border-slate-200 py-4">

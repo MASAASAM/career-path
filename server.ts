@@ -43,6 +43,7 @@ import {
   generateFollowUpEmails,
   generateIdentityStatement,
   generateInterviewPrep,
+  generateInterviewerPersonas,
   generateJobSearchPlan,
   generateMockFeedback,
   generateMockInterviewTurn,
@@ -130,7 +131,7 @@ async function startServer() {
     attachLiveInterviewBridge(ws, {
       company: reqUrl.searchParams.get('company')?.slice(0, 120) ?? '',
       role: reqUrl.searchParams.get('role')?.slice(0, 120) ?? '',
-      persona: reqUrl.searchParams.get('persona')?.slice(0, 120) ?? '丁寧で構造的な面接官',
+      persona: reqUrl.searchParams.get('persona')?.slice(0, 600) ?? '丁寧で構造的な面接官',
       identityStatement: workspace.identity.selectedStatement || '',
     });
   });
@@ -918,13 +919,90 @@ async function startServer() {
       const result = await generateMockInterviewTurn({
         company: asStr(req.body?.company, 200),
         role: asStr(req.body?.role, 200),
-        persona: asStr(req.body?.persona, 120),
+        persona: asStr(req.body?.persona, 600),
         identityStatement: workspace.identity.selectedStatement,
         starSummary,
         history,
         userMessage: asStr(req.body?.userMessage, 4000) || undefined,
       });
       res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: formatError(err) });
+    }
+  });
+
+  app.post('/api/ai/interviewer-personas', async (req, res) => {
+    try {
+      const workspace = getWorkspace();
+      const clip = (text: string, max = 220) => (text.length > max ? `${text.slice(0, max)}…` : text);
+      const parts: string[] = [];
+
+      if (workspace.experiences.length > 0) {
+        parts.push(
+          '過去の経験:\n' +
+            workspace.experiences
+              .slice(0, 5)
+              .map(
+                (e) =>
+                  `- ${e.title} (${e.organization || '組織未設定'}): ${clip(e.description, 120)} / 成果: ${clip(
+                    e.achievements,
+                    140
+                  )}`
+              )
+              .join('\n')
+        );
+      }
+      if (workspace.skills.length > 0) {
+        parts.push(
+          '汎用スキル: ' +
+            workspace.skills
+              .slice(0, 8)
+              .map((s) => `${s.name}(${s.category})`)
+              .join('、')
+        );
+      }
+      if (workspace.identity.targetRole || workspace.identity.targetIndustry || workspace.identity.selectedStatement) {
+        parts.push(
+          `希望職種: ${workspace.identity.targetRole || '未設定'} / 希望業界: ${
+            workspace.identity.targetIndustry || '未設定'
+          }\nキャリアアイデンティティ: ${clip(workspace.identity.selectedStatement, 260)}`
+        );
+      }
+      const bookmarked = workspace.careerPaths.filter((p) => p.bookmarked);
+      if (bookmarked.length > 0) {
+        parts.push('ターゲットキャリア候補: ' + bookmarked.map((p) => `${p.title}(${p.industry})`).join('、'));
+      }
+      if (workspace.applications.length > 0) {
+        parts.push(
+          '応募中ポジション: ' +
+            workspace.applications
+              .slice(0, 5)
+              .map((a) => `${a.company} ${a.role}`)
+              .join('、')
+        );
+      }
+      if (workspace.starStories.length > 0) {
+        parts.push(
+          '主なSTARエピソードテーマ: ' +
+            workspace.starStories
+              .slice(0, 4)
+              .map((s) => s.tags || s.question)
+              .join('、')
+        );
+      }
+
+      const result = await generateInterviewerPersonas({
+        company: asStr(req.body?.company, 200),
+        role: asStr(req.body?.role, 200) || workspace.identity.targetRole,
+        careerSummary: parts.join('\n\n') || 'まだ詳細な経歴が入力されていません（汎用的なビジネス職を想定してください）。',
+      });
+
+      res.json({
+        personas: result.personas.map((p) => ({
+          id: crypto.randomUUID(),
+          ...p,
+        })),
+      });
     } catch (err) {
       res.status(500).json({ error: formatError(err) });
     }
@@ -940,7 +1018,7 @@ async function startServer() {
       const result = await generateMockFeedback({
         company: asStr(req.body?.company, 200),
         role: asStr(req.body?.role, 200),
-        persona: asStr(req.body?.persona, 120),
+        persona: asStr(req.body?.persona, 600),
         transcript,
       });
       res.json(result);

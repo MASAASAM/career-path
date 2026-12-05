@@ -20,7 +20,7 @@ import {
 } from './components/steps/Phase4Steps.tsx';
 import { createEmptyWorkspace, PHASE_LABELS, STEPS } from './constants/steps.ts';
 import { fetchWorkspace, toggleStepDone, type WorkspaceResponse } from './lib/api.ts';
-import type { DatabaseStats, StepId, WorkspaceData } from './types.ts';
+import type { CustomInterviewerPersona, DatabaseStats, StepId, WorkspaceData } from './types.ts';
 
 export default function App() {
   const [workspace, setWorkspace] = useState<WorkspaceData>(() => createEmptyWorkspace());
@@ -30,6 +30,9 @@ export default function App() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [dataModalOpen, setDataModalOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [includeWorkspaceData, setIncludeWorkspaceData] = useState(false);
+  const [customPersonas, setCustomPersonas] = useState<CustomInterviewerPersona[]>([]);
+  const [personasCacheKey, setPersonasCacheKey] = useState<string>('');
 
   const handleSync = (res: WorkspaceResponse) => {
     setWorkspace(res.workspace);
@@ -107,7 +110,18 @@ export default function App() {
       case 11:
         return <Step11StarAndResearch {...props} />;
       case 12:
-        return <Step12MockAndFollowUp {...props} />;
+        return (
+          <Step12MockAndFollowUp
+            {...props}
+            includeWorkspaceData={includeWorkspaceData}
+            customPersonas={customPersonas}
+            personasCacheKey={personasCacheKey}
+            onUpdateCustomPersonas={(personas, key) => {
+              setCustomPersonas(personas);
+              setPersonasCacheKey(key);
+            }}
+          />
+        );
     }
   };
 
@@ -365,7 +379,13 @@ export default function App() {
         onSync={handleSync}
       />
 
-      <CareerAdvisorChat activeStep={activeStep} workspace={workspace} onSync={handleSync} />
+      <CareerAdvisorChat
+        activeStep={activeStep}
+        workspace={workspace}
+        includeWorkspaceData={includeWorkspaceData}
+        onChangeIncludeWorkspaceData={setIncludeWorkspaceData}
+        onSync={handleSync}
+      />
     </div>
   );
 }

@@ -17,6 +17,8 @@ import { SimpleMarkdown } from './SimpleMarkdown.tsx';
 interface CareerAdvisorChatProps {
   activeStep: StepId;
   workspace: WorkspaceData;
+  includeWorkspaceData: boolean;
+  onChangeIncludeWorkspaceData: (value: boolean) => void;
   onSync: (res: WorkspaceResponse) => void;
 }
 
@@ -87,14 +89,19 @@ function getStarterPrompts(stepId: StepId): string[] {
   ];
 }
 
-export function CareerAdvisorChat({ activeStep, workspace, onSync }: CareerAdvisorChatProps) {
+export function CareerAdvisorChat({
+  activeStep,
+  workspace,
+  includeWorkspaceData,
+  onChangeIncludeWorkspaceData,
+  onSync,
+}: CareerAdvisorChatProps) {
   const [open, setOpen] = useState(false);
   const [rect, setRect] = useState<BoxRect>(() => getDefaultRect());
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
-  const [includeWorkspaceData, setIncludeWorkspaceData] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -408,7 +415,7 @@ export function CareerAdvisorChat({ activeStep, workspace, onSync }: CareerAdvis
           <input
             type="checkbox"
             checked={includeWorkspaceData}
-            onChange={(e) => setIncludeWorkspaceData(e.target.checked)}
+            onChange={(e) => onChangeIncludeWorkspaceData(e.target.checked)}
             className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600 cursor-pointer shrink-0"
           />
           <span className="min-w-0 leading-snug">
