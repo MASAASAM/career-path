@@ -2,6 +2,8 @@
 
 さあ、就職活動を始めよう
 
+**デモURL**: https://career-path-demo.ai.studio/
+
 ---
 
 ## 目次
