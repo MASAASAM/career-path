@@ -1,4 +1,10 @@
-import type { DatabaseStats, ReorderableEntity, WorkspaceData } from '../types.ts';
+import type {
+  DatabaseStats,
+  ReorderableEntity,
+  SqliteBackupEntry,
+  SqliteBackupListData,
+  WorkspaceData,
+} from '../types.ts';
 
 export interface WorkspaceResponse {
   workspace: WorkspaceData;
@@ -62,3 +68,42 @@ export function reorderEntitiesApi(
     body: JSON.stringify({ orderedIds }),
   });
 }
+
+export function listSqliteBackupsApi(): Promise<SqliteBackupListData> {
+  return apiRequest<SqliteBackupListData>('/api/data/backups');
+}
+
+export function createSqliteBackupApi(
+  label?: string
+): Promise<SqliteBackupListData & { backup: SqliteBackupEntry }> {
+  return apiRequest<SqliteBackupListData & { backup: SqliteBackupEntry }>('/api/data/backups', {
+    method: 'POST',
+    body: JSON.stringify({ label: label ?? '' }),
+  });
+}
+
+export function renameSqliteBackupApi(
+  id: string,
+  label: string
+): Promise<SqliteBackupListData> {
+  return apiRequest<SqliteBackupListData>(`/api/data/backups/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ label }),
+  });
+}
+
+export function restoreSqliteBackupApi(
+  id: string
+): Promise<WorkspaceResponse & SqliteBackupListData & { autoSafetyBackup?: SqliteBackupEntry | null }> {
+  return apiRequest<WorkspaceResponse & SqliteBackupListData & { autoSafetyBackup?: SqliteBackupEntry | null }>(
+    `/api/data/backups/${encodeURIComponent(id)}/restore`,
+    { method: 'POST' }
+  );
+}
+
+export function deleteSqliteBackupApi(id: string): Promise<SqliteBackupListData> {
+  return apiRequest<SqliteBackupListData>(`/api/data/backups/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+

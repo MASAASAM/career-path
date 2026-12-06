@@ -7,7 +7,9 @@ import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
 import { createServer as createViteServer } from 'vite';
 import {
+  createSafetyBackupIfNeeded,
   createSampleWorkspace,
+  createSqliteBackup,
   deleteApplication,
   deleteCareerPath,
   deleteCompanyNotebook,
@@ -16,13 +18,18 @@ import {
   deleteExperience,
   deleteMockSession,
   deleteSkill,
+  deleteSqliteBackup,
   deleteStarStory,
   exportSqliteBuffer,
   getDatabaseStats,
   getWorkspace,
   importSqliteBuffer,
+  listSqliteBackups,
+  readSqliteBackupForDownload,
+  renameSqliteBackup,
   reorderEntities,
   replaceEntireWorkspace,
+  restoreSqliteBackup,
   setKv,
   setStepCompleted,
   upsertApplication,
@@ -571,6 +578,72 @@ async function startServer() {
     }
   });
 
+  // ---- Sandbox SQLite Backup History ----
+  app.get('/api/data/backups', (_req, res) => {
+    try {
+      res.json(listSqliteBackups());
+    } catch (err) {
+      res.status(500).json({ error: formatError(err) });
+    }
+  });
+
+  app.post('/api/data/backups', async (req, res) => {
+    try {
+      const label = asStr(req.body?.label, 120);
+      const backup = await createSqliteBackup({ label, reason: 'manual' });
+      res.json({ ...listSqliteBackups(), backup });
+    } catch (err) {
+      res.status(400).json({ error: formatError(err) });
+    }
+  });
+
+  app.patch('/api/data/backups/:id', (req, res) => {
+    try {
+      const id = asStr(req.params.id, 80);
+      const label = asStr(req.body?.label, 120);
+      res.json(renameSqliteBackup(id, label));
+    } catch (err) {
+      res.status(400).json({ error: formatError(err) });
+    }
+  });
+
+  app.post('/api/data/backups/:id/restore', async (req, res) => {
+    try {
+      const id = asStr(req.params.id, 80);
+      const { autoSafetyBackup } = await restoreSqliteBackup(id);
+      res.json({
+        workspace: getWorkspace(),
+        stats: getDatabaseStats(),
+        ...listSqliteBackups(),
+        autoSafetyBackup,
+      });
+    } catch (err) {
+      res.status(400).json({ error: formatError(err) });
+    }
+  });
+
+  app.get('/api/data/backups/:id/download', (req, res) => {
+    try {
+      const id = asStr(req.params.id, 80);
+      const { fileName, buffer } = readSqliteBackupForDownload(id);
+      const safeName = fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
+      res.setHeader('Content-Type', 'application/x-sqlite3');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+      res.send(buffer);
+    } catch (err) {
+      res.status(404).json({ error: formatError(err) });
+    }
+  });
+
+  app.delete('/api/data/backups/:id', (req, res) => {
+    try {
+      const id = asStr(req.params.id, 80);
+      res.json(deleteSqliteBackup(id));
+    } catch (err) {
+      res.status(400).json({ error: formatError(err) });
+    }
+  });
+
   // ---- Data Import / Export & Local SQLite Backup ----
   app.get('/api/data/export-json', (_req, res) => {
     const payload = {
@@ -585,7 +658,7 @@ async function startServer() {
     res.send(JSON.stringify(payload, null, 2));
   });
 
-  app.post('/api/data/import-json', (req, res) => {
+  app.post('/api/data/import-json', async (req, res) => {
     try {
       const candidate = req.body?.data && typeof req.body.data === 'object' ? req.body.data : req.body;
       if (!candidate || typeof candidate !== 'object') {
@@ -606,6 +679,7 @@ async function startServer() {
         onlinePresence:
           candidate.onlinePresence && typeof candidate.onlinePresence === 'object' ? candidate.onlinePresence : {},
       };
+      await createSafetyBackupIfNeeded('auto-pre-import');
       replaceEntireWorkspace(merged);
       res.json({ workspace: getWorkspace(), stats: getDatabaseStats() });
     } catch (err) {
@@ -625,7 +699,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/data/import-sqlite', (req, res) => {
+  app.post('/api/data/import-sqlite', async (req, res) => {
     try {
       const base64 = asStr(req.body?.base64, 15_000_000);
       if (!base64) {
@@ -637,6 +711,7 @@ async function startServer() {
         res.status(400).json({ error: 'ファイルサイズは10MB以下にしてください。' });
         return;
       }
+      await createSafetyBackupIfNeeded('auto-pre-import');
       importSqliteBuffer(buffer);
       res.json({ workspace: getWorkspace(), stats: getDatabaseStats() });
     } catch (err) {
@@ -644,14 +719,24 @@ async function startServer() {
     }
   });
 
-  app.post('/api/data/seed-sample', (_req, res) => {
-    replaceEntireWorkspace(createSampleWorkspace());
-    res.json({ workspace: getWorkspace(), stats: getDatabaseStats() });
+  app.post('/api/data/seed-sample', async (_req, res) => {
+    try {
+      await createSafetyBackupIfNeeded('auto-pre-sample');
+      replaceEntireWorkspace(createSampleWorkspace());
+      res.json({ workspace: getWorkspace(), stats: getDatabaseStats() });
+    } catch (err) {
+      res.status(500).json({ error: formatError(err) });
+    }
   });
 
-  app.post('/api/data/reset', (_req, res) => {
-    replaceEntireWorkspace(createEmptyWorkspace());
-    res.json({ workspace: getWorkspace(), stats: getDatabaseStats() });
+  app.post('/api/data/reset', async (_req, res) => {
+    try {
+      await createSafetyBackupIfNeeded('auto-pre-reset');
+      replaceEntireWorkspace(createEmptyWorkspace());
+      res.json({ workspace: getWorkspace(), stats: getDatabaseStats() });
+    } catch (err) {
+      res.status(500).json({ error: formatError(err) });
+    }
   });
 
   // ---- Gemini AI Endpoints ----

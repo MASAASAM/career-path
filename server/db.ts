@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import type {
@@ -10,6 +11,9 @@ import type {
   MockSession,
   NetworkContact,
   ReorderableEntity,
+  SqliteBackupEntry,
+  SqliteBackupListData,
+  SqliteBackupReason,
   StarStory,
   StepId,
   TailoredDocument,
@@ -21,12 +25,26 @@ import { createEmptyWorkspace } from '../src/constants/steps.ts';
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DB_FILE_NAME = 'career_studio.sqlite';
 export const DB_PATH = path.resolve(DATA_DIR, DB_FILE_NAME);
+const BACKUP_DIR_NAME = 'backups';
+export const BACKUP_DIR = path.resolve(DATA_DIR, BACKUP_DIR_NAME);
+const BACKUP_MANIFEST_PATH = path.resolve(BACKUP_DIR, 'manifest.json');
+const BACKUP_ID_REGEX = /^[a-zA-Z0-9_-]{8,80}$/;
+const BACKUP_FILENAME_REGEX = /^[a-zA-Z0-9._-]+\.sqlite$/;
+const MAX_MANUAL_BACKUPS = 100;
+const MAX_AUTO_BACKUPS = 30;
 
 if (!DB_PATH.startsWith(DATA_DIR + path.sep)) {
   throw new Error('Invalid database path configuration');
 }
+if (!BACKUP_DIR.startsWith(DATA_DIR + path.sep)) {
+  throw new Error('Invalid backup directory configuration');
+}
+if (!BACKUP_MANIFEST_PATH.startsWith(BACKUP_DIR + path.sep)) {
+  throw new Error('Invalid backup manifest path configuration');
+}
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(BACKUP_DIR, { recursive: true });
 
 const ORDERED_TABLE_CONFIGS: ReadonlyArray<{
   entity: ReorderableEntity;
@@ -891,21 +909,22 @@ export async function exportSqliteBuffer(): Promise<Buffer> {
   }
 }
 
-export function importSqliteBuffer(buffer: Buffer): void {
+function validateAndReplaceFromSqliteFile(sourcePath: string): void {
   const SQLITE_HEADER = 'SQLite format 3\0';
-  if (buffer.length < 100 || buffer.subarray(0, 16).toString('utf8') !== SQLITE_HEADER) {
-    throw new Error('有効なSQLiteデータベースファイルではありません。');
+  const fd = fs.openSync(sourcePath, 'r');
+  try {
+    const headerBuf = Buffer.alloc(16);
+    const bytesRead = fs.readSync(fd, headerBuf, 0, 16, 0);
+    if (bytesRead < 16 || headerBuf.toString('utf8') !== SQLITE_HEADER) {
+      throw new Error('有効なSQLiteデータベースファイルではありません。');
+    }
+  } finally {
+    fs.closeSync(fd);
   }
 
-  const tempPath = path.resolve(DATA_DIR, `import_validate_${Date.now()}.sqlite`);
-  if (!tempPath.startsWith(DATA_DIR + path.sep)) {
-    throw new Error('Invalid import path');
-  }
-
-  fs.writeFileSync(tempPath, buffer);
   let testDb: Database.Database | null = null;
   try {
-    testDb = new Database(tempPath, { readonly: true });
+    testDb = new Database(sourcePath, { readonly: true });
     const integrity = testDb.pragma('quick_check') as Array<{ quick_check: string }>;
     if (!integrity[0] || integrity[0].quick_check !== 'ok') {
       throw new Error('SQLiteファイルの整合性チェックに失敗しました。');
@@ -921,7 +940,7 @@ export function importSqliteBuffer(buffer: Buffer): void {
     testDb = null;
 
     db.close();
-    fs.copyFileSync(tempPath, DB_PATH);
+    fs.copyFileSync(sourcePath, DB_PATH);
     for (const suffix of ['-wal', '-shm']) {
       const walPath = DB_PATH + suffix;
       if (fs.existsSync(walPath)) {
@@ -941,12 +960,401 @@ export function importSqliteBuffer(buffer: Buffer): void {
         // ignore
       }
     }
+  }
+}
+
+export function importSqliteBuffer(buffer: Buffer): void {
+  const SQLITE_HEADER = 'SQLite format 3\0';
+  if (buffer.length < 100 || buffer.subarray(0, 16).toString('utf8') !== SQLITE_HEADER) {
+    throw new Error('有効なSQLiteデータベースファイルではありません。');
+  }
+
+  const tempPath = path.resolve(DATA_DIR, `import_validate_${Date.now()}.sqlite`);
+  if (!tempPath.startsWith(DATA_DIR + path.sep)) {
+    throw new Error('Invalid import path');
+  }
+
+  fs.writeFileSync(tempPath, buffer);
+  try {
+    validateAndReplaceFromSqliteFile(tempPath);
+  } finally {
     try {
       fs.unlinkSync(tempPath);
     } catch {
       // ignore
     }
   }
+}
+
+function resolveBackupFilePath(fileName: string): string {
+  if (!BACKUP_FILENAME_REGEX.test(fileName) || fileName.includes('..')) {
+    throw new Error('バックアップファイル名が不正です。');
+  }
+  const resolved = path.resolve(BACKUP_DIR, fileName);
+  if (!resolved.startsWith(BACKUP_DIR + path.sep)) {
+    throw new Error('Invalid backup file path');
+  }
+  return resolved;
+}
+
+function emptyCounts(): DatabaseStats['counts'] {
+  return {
+    completedSteps: 0,
+    experiences: 0,
+    skills: 0,
+    careerPaths: 0,
+    documents: 0,
+    applications: 0,
+    contacts: 0,
+    starStories: 0,
+    companyNotebooks: 0,
+    mockSessions: 0,
+  };
+}
+
+function inspectSqliteFileCounts(filePath: string): DatabaseStats['counts'] {
+  const counts = emptyCounts();
+  let roDb: Database.Database | null = null;
+  try {
+    roDb = new Database(filePath, { readonly: true });
+    const tables = roDb
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all() as Array<{ name: string }>;
+    const existing = new Set(tables.map((t) => t.name));
+    const safeCount = (table: string, whereCompleted = false): number => {
+      if (!existing.has(table)) return 0;
+      const sql = whereCompleted
+        ? `SELECT COUNT(*) as c FROM ${table} WHERE completed = 1`
+        : `SELECT COUNT(*) as c FROM ${table}`;
+      const row = roDb!.prepare(sql).get() as { c: number } | undefined;
+      return Number(row?.c ?? 0);
+    };
+    counts.completedSteps = safeCount('step_progress', true);
+    counts.experiences = safeCount('experiences');
+    counts.skills = safeCount('skills');
+    counts.careerPaths = safeCount('career_paths');
+    counts.documents = safeCount('documents');
+    counts.applications = safeCount('applications');
+    counts.contacts = safeCount('contacts');
+    counts.starStories = safeCount('star_stories');
+    counts.companyNotebooks = safeCount('company_notebooks');
+    counts.mockSessions = safeCount('mock_sessions');
+  } catch {
+    // fallback to empty counts if unreadable
+  } finally {
+    if (roDb) {
+      try {
+        roDb.close();
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return counts;
+}
+
+function readBackupManifest(): SqliteBackupEntry[] {
+  if (!fs.existsSync(BACKUP_MANIFEST_PATH)) return [];
+  try {
+    const raw = fs.readFileSync(BACKUP_MANIFEST_PATH, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const validReasons = new Set<SqliteBackupReason>([
+      'manual',
+      'auto-pre-restore',
+      'auto-pre-import',
+      'auto-pre-reset',
+      'auto-pre-sample',
+    ]);
+    return parsed
+      .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+      .filter(
+        (item) =>
+          typeof item.id === 'string' &&
+          BACKUP_ID_REGEX.test(item.id) &&
+          typeof item.fileName === 'string' &&
+          BACKUP_FILENAME_REGEX.test(item.fileName)
+      )
+      .map((item) => ({
+        id: String(item.id),
+        fileName: String(item.fileName),
+        label: typeof item.label === 'string' ? item.label.slice(0, 120) : '',
+        reason: validReasons.has(item.reason as SqliteBackupReason)
+          ? (item.reason as SqliteBackupReason)
+          : 'manual',
+        createdAt: typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString(),
+        fileSizeBytes: typeof item.fileSizeBytes === 'number' ? item.fileSizeBytes : 0,
+        counts:
+          item.counts && typeof item.counts === 'object'
+            ? { ...emptyCounts(), ...(item.counts as Partial<DatabaseStats['counts']>) }
+            : emptyCounts(),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function writeBackupManifest(entries: SqliteBackupEntry[]): void {
+  fs.mkdirSync(BACKUP_DIR, { recursive: true });
+  const tmpPath = path.resolve(BACKUP_DIR, `manifest.${Date.now()}.${crypto.randomBytes(3).toString('hex')}.tmp`);
+  if (!tmpPath.startsWith(BACKUP_DIR + path.sep)) {
+    throw new Error('Invalid backup manifest temp path');
+  }
+  fs.writeFileSync(tmpPath, JSON.stringify(entries, null, 2), 'utf8');
+  fs.renameSync(tmpPath, BACKUP_MANIFEST_PATH);
+}
+
+export function listSqliteBackups(): SqliteBackupListData {
+  fs.mkdirSync(BACKUP_DIR, { recursive: true });
+  const manifest = readBackupManifest();
+  const byFileName = new Map<string, SqliteBackupEntry>();
+  for (const entry of manifest) {
+    byFileName.set(entry.fileName, entry);
+  }
+
+  let dirFiles: string[] = [];
+  try {
+    dirFiles = fs.readdirSync(BACKUP_DIR);
+  } catch {
+    dirFiles = [];
+  }
+
+  const reconciled: SqliteBackupEntry[] = [];
+  const seenFiles = new Set<string>();
+  let changed = false;
+
+  for (const fileName of dirFiles) {
+    if (!BACKUP_FILENAME_REGEX.test(fileName) || fileName.includes('.tmp.')) continue;
+    let filePath: string;
+    try {
+      filePath = resolveBackupFilePath(fileName);
+    } catch {
+      continue;
+    }
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(filePath);
+      if (!stat.isFile()) continue;
+    } catch {
+      continue;
+    }
+
+    seenFiles.add(fileName);
+    const existing = byFileName.get(fileName);
+    if (existing) {
+      if (existing.fileSizeBytes !== stat.size) {
+        changed = true;
+      }
+      reconciled.push({ ...existing, fileSizeBytes: stat.size });
+    } else {
+      const derivedId = fileName.replace(/\.sqlite$/, '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80);
+      const id = BACKUP_ID_REGEX.test(derivedId)
+        ? derivedId
+        : `bk_${crypto.randomBytes(6).toString('hex')}`;
+      reconciled.push({
+        id,
+        fileName,
+        label: '',
+        reason: 'manual',
+        createdAt: stat.mtime.toISOString(),
+        fileSizeBytes: stat.size,
+        counts: inspectSqliteFileCounts(filePath),
+      });
+      changed = true;
+    }
+  }
+
+  if (manifest.some((m) => !seenFiles.has(m.fileName))) {
+    changed = true;
+  }
+
+  reconciled.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  if (changed) {
+    try {
+      writeBackupManifest(reconciled);
+    } catch {
+      // ignore manifest write failure on read
+    }
+  }
+
+  const totalSizeBytes = reconciled.reduce((sum, item) => sum + item.fileSizeBytes, 0);
+  return {
+    backupDir: `data/${BACKUP_DIR_NAME}`,
+    totalSizeBytes,
+    backups: reconciled,
+  };
+}
+
+function hasMeaningfulWorkspaceData(): boolean {
+  const stats = getDatabaseStats();
+  const totalRows =
+    stats.counts.completedSteps +
+    stats.counts.experiences +
+    stats.counts.skills +
+    stats.counts.careerPaths +
+    stats.counts.documents +
+    stats.counts.applications +
+    stats.counts.contacts +
+    stats.counts.starStories +
+    stats.counts.companyNotebooks +
+    stats.counts.mockSessions;
+  if (totalRows > 0) return true;
+  const kvRow = db.prepare('SELECT COUNT(*) as c FROM workspace_kv').get() as { c: number } | undefined;
+  return (kvRow?.c ?? 0) > 0;
+}
+
+function formatBackupIdTimestamp(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}_${pad(date.getHours())}${pad(
+    date.getMinutes()
+  )}${pad(date.getSeconds())}`;
+}
+
+export async function createSqliteBackup(options?: {
+  label?: string;
+  reason?: SqliteBackupReason;
+}): Promise<SqliteBackupEntry> {
+  const reason: SqliteBackupReason = options?.reason ?? 'manual';
+  const label = (options?.label ?? '').trim().slice(0, 120);
+
+  const currentList = listSqliteBackups().backups;
+  if (reason === 'manual') {
+    const manualCount = currentList.filter((b) => b.reason === 'manual').length;
+    if (manualCount >= MAX_MANUAL_BACKUPS) {
+      throw new Error(
+        `手動バックアップの上限（${MAX_MANUAL_BACKUPS}件）に達しています。不要な履歴を削除してから作成してください。`
+      );
+    }
+  }
+
+  const now = new Date();
+  const id = `bk_${formatBackupIdTimestamp(now)}_${crypto.randomBytes(4).toString('hex')}`;
+  const fileName = `${id}.sqlite`;
+  const targetPath = resolveBackupFilePath(fileName);
+  const tmpPath = path.resolve(BACKUP_DIR, `${id}.tmp.sqlite`);
+  if (!tmpPath.startsWith(BACKUP_DIR + path.sep)) {
+    throw new Error('Invalid temporary backup path');
+  }
+
+  const stats = getDatabaseStats();
+  try {
+    await db.backup(tmpPath);
+    fs.renameSync(tmpPath, targetPath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore cleanup
+    }
+    throw err;
+  }
+
+  const fileSizeBytes = fs.statSync(targetPath).size;
+  const entry: SqliteBackupEntry = {
+    id,
+    fileName,
+    label,
+    reason,
+    createdAt: now.toISOString(),
+    fileSizeBytes,
+    counts: stats.counts,
+  };
+
+  let nextEntries = [entry, ...currentList];
+
+  if (reason !== 'manual') {
+    const autoEntries = nextEntries.filter((b) => b.reason !== 'manual');
+    if (autoEntries.length > MAX_AUTO_BACKUPS) {
+      const toRemove = new Set(autoEntries.slice(MAX_AUTO_BACKUPS).map((b) => b.id));
+      for (const oldEntry of nextEntries) {
+        if (!toRemove.has(oldEntry.id)) continue;
+        try {
+          const oldPath = resolveBackupFilePath(oldEntry.fileName);
+          if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
+        } catch {
+          // ignore cleanup
+        }
+      }
+      nextEntries = nextEntries.filter((b) => !toRemove.has(b.id));
+    }
+  }
+
+  writeBackupManifest(nextEntries);
+  return entry;
+}
+
+const AUTO_BACKUP_DEFAULT_LABELS: Record<Exclude<SqliteBackupReason, 'manual'>, string> = {
+  'auto-pre-restore': '復元前の自動退避',
+  'auto-pre-import': 'インポート前の自動退避',
+  'auto-pre-reset': '初期化前の自動退避',
+  'auto-pre-sample': 'サンプル読込前の自動退避',
+};
+
+export async function createSafetyBackupIfNeeded(
+  reason: Exclude<SqliteBackupReason, 'manual'>
+): Promise<SqliteBackupEntry | null> {
+  if (!hasMeaningfulWorkspaceData()) return null;
+  return createSqliteBackup({
+    reason,
+    label: AUTO_BACKUP_DEFAULT_LABELS[reason],
+  });
+}
+
+function findBackupById(id: string): { list: SqliteBackupEntry[]; entry: SqliteBackupEntry } {
+  if (!BACKUP_ID_REGEX.test(id)) {
+    throw new Error('バックアップIDが不正です。');
+  }
+  const list = listSqliteBackups().backups;
+  const entry = list.find((b) => b.id === id);
+  if (!entry) {
+    throw new Error('指定されたバックアップが見つかりません。');
+  }
+  return { list, entry };
+}
+
+export function renameSqliteBackup(id: string, label: string): SqliteBackupListData {
+  const { list, entry } = findBackupById(id);
+  const trimmed = label.trim().slice(0, 120);
+  const next = list.map((b) => (b.id === entry.id ? { ...b, label: trimmed } : b));
+  writeBackupManifest(next);
+  return listSqliteBackups();
+}
+
+export async function restoreSqliteBackup(
+  id: string
+): Promise<{ autoSafetyBackup: SqliteBackupEntry | null }> {
+  const { entry } = findBackupById(id);
+  const backupPath = resolveBackupFilePath(entry.fileName);
+  if (!fs.existsSync(backupPath)) {
+    throw new Error('バックアップファイルがサンドボックス内に存在しません。');
+  }
+  const autoSafetyBackup = await createSafetyBackupIfNeeded('auto-pre-restore');
+  validateAndReplaceFromSqliteFile(backupPath);
+  return { autoSafetyBackup };
+}
+
+export function readSqliteBackupForDownload(id: string): { fileName: string; buffer: Buffer } {
+  const { entry } = findBackupById(id);
+  const backupPath = resolveBackupFilePath(entry.fileName);
+  if (!fs.existsSync(backupPath)) {
+    throw new Error('バックアップファイルが見つかりません。');
+  }
+  return {
+    fileName: entry.fileName,
+    buffer: fs.readFileSync(backupPath),
+  };
+}
+
+export function deleteSqliteBackup(id: string): SqliteBackupListData {
+  const { list, entry } = findBackupById(id);
+  const backupPath = resolveBackupFilePath(entry.fileName);
+  if (fs.existsSync(backupPath)) {
+    fs.unlinkSync(backupPath);
+  }
+  const next = list.filter((b) => b.id !== entry.id);
+  writeBackupManifest(next);
+  return listSqliteBackups();
 }
 
 export function createSampleWorkspace(): WorkspaceData {

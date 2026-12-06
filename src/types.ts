@@ -288,3 +288,27 @@ export interface DatabaseStats {
     mockSessions: number;
   };
 }
+
+export type SqliteBackupReason =
+  | 'manual'
+  | 'auto-pre-restore'
+  | 'auto-pre-import'
+  | 'auto-pre-reset'
+  | 'auto-pre-sample';
+
+export interface SqliteBackupEntry {
+  id: string;
+  fileName: string;
+  label: string;
+  reason: SqliteBackupReason;
+  createdAt: string;
+  fileSizeBytes: number;
+  counts: DatabaseStats['counts'];
+}
+
+export interface SqliteBackupListData {
+  backupDir: string;
+  totalSizeBytes: number;
+  backups: SqliteBackupEntry[];
+}
+
