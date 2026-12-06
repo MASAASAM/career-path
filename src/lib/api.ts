@@ -1,4 +1,4 @@
-import type { DatabaseStats, WorkspaceData } from '../types.ts';
+import type { DatabaseStats, ReorderableEntity, WorkspaceData } from '../types.ts';
 
 export interface WorkspaceResponse {
   workspace: WorkspaceData;
@@ -50,5 +50,15 @@ export function toggleStepDone(stepId: number, completed: boolean): Promise<Work
   return apiRequest<WorkspaceResponse>(`/api/step/${stepId}`, {
     method: 'PUT',
     body: JSON.stringify({ completed }),
+  });
+}
+
+export function reorderEntitiesApi(
+  entity: ReorderableEntity,
+  orderedIds: string[]
+): Promise<WorkspaceResponse> {
+  return apiRequest<WorkspaceResponse>(`/api/reorder/${encodeURIComponent(entity)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ orderedIds }),
   });
 }

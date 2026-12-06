@@ -9,6 +9,7 @@ import type {
   JobApplication,
   MockSession,
   NetworkContact,
+  ReorderableEntity,
   StarStory,
   StepId,
   TailoredDocument,
@@ -26,6 +27,34 @@ if (!DB_PATH.startsWith(DATA_DIR + path.sep)) {
 }
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
+
+const ORDERED_TABLE_CONFIGS: ReadonlyArray<{
+  entity: ReorderableEntity;
+  table: string;
+  legacyOrderBy: string;
+}> = [
+  { entity: 'experiences', table: 'experiences', legacyOrderBy: 'created_at DESC' },
+  { entity: 'skills', table: 'skills', legacyOrderBy: 'created_at DESC' },
+  { entity: 'careerPaths', table: 'career_paths', legacyOrderBy: 'bookmarked DESC, created_at DESC' },
+  { entity: 'documents', table: 'documents', legacyOrderBy: 'created_at DESC' },
+  { entity: 'applications', table: 'applications', legacyOrderBy: 'updated_at DESC' },
+  { entity: 'contacts', table: 'contacts', legacyOrderBy: 'updated_at DESC' },
+  { entity: 'starStories', table: 'star_stories', legacyOrderBy: 'updated_at DESC' },
+  { entity: 'companyNotebooks', table: 'company_notebooks', legacyOrderBy: 'updated_at DESC' },
+  { entity: 'mockSessions', table: 'mock_sessions', legacyOrderBy: 'created_at DESC' },
+];
+
+const ENTITY_TO_TABLE: Record<ReorderableEntity, string> = {
+  experiences: 'experiences',
+  skills: 'skills',
+  careerPaths: 'career_paths',
+  documents: 'documents',
+  applications: 'applications',
+  contacts: 'contacts',
+  starStories: 'star_stories',
+  companyNotebooks: 'company_notebooks',
+  mockSessions: 'mock_sessions',
+};
 
 let db: Database.Database = openAndInitialize(DB_PATH);
 
@@ -58,6 +87,7 @@ function initSchema(instance: Database.Database): void {
       period TEXT NOT NULL,
       description TEXT NOT NULL,
       achievements TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL
     );
 
@@ -68,6 +98,7 @@ function initSchema(instance: Database.Database): void {
       evidence TEXT NOT NULL,
       future_application TEXT NOT NULL,
       phrasing TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL
     );
 
@@ -80,6 +111,7 @@ function initSchema(instance: Database.Database): void {
       skill_gaps_json TEXT NOT NULL,
       transition_plan TEXT NOT NULL,
       bookmarked INTEGER NOT NULL DEFAULT 0,
+      sort_order INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL
     );
 
@@ -93,6 +125,7 @@ function initSchema(instance: Database.Database): void {
       cover_letter TEXT NOT NULL,
       ats_keywords_json TEXT NOT NULL,
       customization_tips_json TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL
     );
 
@@ -107,6 +140,7 @@ function initSchema(instance: Database.Database): void {
       priority TEXT NOT NULL,
       url TEXT NOT NULL,
       notes TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
       updated_at TEXT NOT NULL
     );
 
@@ -121,6 +155,7 @@ function initSchema(instance: Database.Database): void {
       last_contact_date TEXT NOT NULL,
       notes TEXT NOT NULL,
       outreach_draft TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
       updated_at TEXT NOT NULL
     );
 
@@ -134,6 +169,7 @@ function initSchema(instance: Database.Database): void {
       polished_answer TEXT NOT NULL,
       follow_up_questions_json TEXT NOT NULL,
       tags TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
       updated_at TEXT NOT NULL
     );
 
@@ -145,6 +181,7 @@ function initSchema(instance: Database.Database): void {
       sources_json TEXT NOT NULL,
       reverse_questions_json TEXT NOT NULL,
       user_notes TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
       updated_at TEXT NOT NULL
     );
 
@@ -156,9 +193,75 @@ function initSchema(instance: Database.Database): void {
       persona TEXT NOT NULL,
       transcript_json TEXT NOT NULL,
       feedback_markdown TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL
     );
   `);
+
+  ensureSortOrderColumns(instance);
+}
+
+function ensureSortOrderColumns(instance: Database.Database): void {
+  for (const cfg of ORDERED_TABLE_CONFIGS) {
+    const cols = instance.prepare(`PRAGMA table_info(${cfg.table})`).all() as Array<{ name: string }>;
+    const hasSortOrder = cols.some((c) => c.name === 'sort_order');
+    if (!hasSortOrder) {
+      instance.exec(`ALTER TABLE ${cfg.table} ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0`);
+      const rows = instance
+        .prepare(`SELECT id FROM ${cfg.table} ORDER BY ${cfg.legacyOrderBy}`)
+        .all() as Array<{ id: string }>;
+      const updateStmt = instance.prepare(`UPDATE ${cfg.table} SET sort_order = ? WHERE id = ?`);
+      const backfill = instance.transaction(() => {
+        rows.forEach((row, idx) => {
+          updateStmt.run(idx, row.id);
+        });
+      });
+      backfill();
+    }
+  }
+}
+
+function resolveInsertSortOrder(table: string, explicitOrder?: number): number {
+  if (typeof explicitOrder === 'number' && Number.isFinite(explicitOrder)) {
+    return Math.trunc(explicitOrder);
+  }
+  const row = db
+    .prepare(`SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM ${table}`)
+    .get() as { next_order: number } | undefined;
+  return row?.next_order ?? 0;
+}
+
+export function reorderEntities(entity: ReorderableEntity, orderedIds: string[]): void {
+  const table = ENTITY_TO_TABLE[entity];
+  if (!table) {
+    throw new Error('並び替え対象が不正です。');
+  }
+  const existingRows = db
+    .prepare(`SELECT id FROM ${table} ORDER BY sort_order ASC, rowid ASC`)
+    .all() as Array<{ id: string }>;
+  const existingSet = new Set(existingRows.map((r) => r.id));
+
+  const seen = new Set<string>();
+  const finalOrder: string[] = [];
+  for (const id of orderedIds) {
+    if (existingSet.has(id) && !seen.has(id)) {
+      seen.add(id);
+      finalOrder.push(id);
+    }
+  }
+  for (const row of existingRows) {
+    if (!seen.has(row.id)) {
+      finalOrder.push(row.id);
+    }
+  }
+
+  const updateStmt = db.prepare(`UPDATE ${table} SET sort_order = ? WHERE id = ?`);
+  const tx = db.transaction(() => {
+    finalOrder.forEach((id, idx) => {
+      updateStmt.run(idx, id);
+    });
+  });
+  tx();
 }
 
 function safeJsonParse<T>(raw: string | undefined | null, fallback: T): T {
@@ -203,31 +306,35 @@ export function getWorkspace(): WorkspaceData {
     .all() as Array<{ step_id: number }>;
 
   const experiences = (
-    db.prepare('SELECT * FROM experiences ORDER BY created_at DESC').all() as Array<Record<string, string>>
+    db.prepare('SELECT * FROM experiences ORDER BY sort_order ASC, created_at DESC').all() as Array<
+      Record<string, unknown>
+    >
   ).map<ExperienceItem>((r) => ({
-    id: r.id,
-    title: r.title,
-    organization: r.organization,
-    period: r.period,
-    description: r.description,
-    achievements: r.achievements,
-    createdAt: r.created_at,
+    id: String(r.id),
+    title: String(r.title),
+    organization: String(r.organization),
+    period: String(r.period),
+    description: String(r.description),
+    achievements: String(r.achievements),
+    sortOrder: Number(r.sort_order ?? 0),
+    createdAt: String(r.created_at),
   }));
 
   const skills = (
-    db.prepare('SELECT * FROM skills ORDER BY created_at DESC').all() as Array<Record<string, string>>
+    db.prepare('SELECT * FROM skills ORDER BY sort_order ASC, created_at DESC').all() as Array<Record<string, unknown>>
   ).map<TransferableSkill>((r) => ({
-    id: r.id,
-    name: r.name,
-    category: r.category,
-    evidence: r.evidence,
-    futureApplication: r.future_application,
-    phrasing: r.phrasing,
-    createdAt: r.created_at,
+    id: String(r.id),
+    name: String(r.name),
+    category: String(r.category),
+    evidence: String(r.evidence),
+    futureApplication: String(r.future_application),
+    phrasing: String(r.phrasing),
+    sortOrder: Number(r.sort_order ?? 0),
+    createdAt: String(r.created_at),
   }));
 
   const careerPaths = (
-    db.prepare('SELECT * FROM career_paths ORDER BY bookmarked DESC, created_at DESC').all() as Array<
+    db.prepare('SELECT * FROM career_paths ORDER BY sort_order ASC, bookmarked DESC, created_at DESC').all() as Array<
       Record<string, unknown>
     >
   ).map<CareerPathItem>((r) => ({
@@ -239,97 +346,114 @@ export function getWorkspace(): WorkspaceData {
     skillGaps: safeJsonParse<string[]>(String(r.skill_gaps_json), []),
     transitionPlan: String(r.transition_plan),
     bookmarked: Number(r.bookmarked) === 1,
+    sortOrder: Number(r.sort_order ?? 0),
     createdAt: String(r.created_at),
   }));
 
   const documents = (
-    db.prepare('SELECT * FROM documents ORDER BY created_at DESC').all() as Array<Record<string, string>>
+    db.prepare('SELECT * FROM documents ORDER BY sort_order ASC, created_at DESC').all() as Array<
+      Record<string, unknown>
+    >
   ).map<TailoredDocument>((r) => ({
-    id: r.id,
-    company: r.company,
-    role: r.role,
-    jobDescription: r.job_description,
-    resumeSummary: r.resume_summary,
-    resumeBullets: r.resume_bullets,
-    coverLetter: r.cover_letter,
-    atsKeywords: safeJsonParse<string[]>(r.ats_keywords_json, []),
-    customizationTips: safeJsonParse<string[]>(r.customization_tips_json, []),
-    createdAt: r.created_at,
+    id: String(r.id),
+    company: String(r.company),
+    role: String(r.role),
+    jobDescription: String(r.job_description),
+    resumeSummary: String(r.resume_summary),
+    resumeBullets: String(r.resume_bullets),
+    coverLetter: String(r.cover_letter),
+    atsKeywords: safeJsonParse<string[]>(String(r.ats_keywords_json), []),
+    customizationTips: safeJsonParse<string[]>(String(r.customization_tips_json), []),
+    sortOrder: Number(r.sort_order ?? 0),
+    createdAt: String(r.created_at),
   }));
 
   const applications = (
-    db.prepare('SELECT * FROM applications ORDER BY updated_at DESC').all() as Array<Record<string, string>>
+    db.prepare('SELECT * FROM applications ORDER BY sort_order ASC, updated_at DESC').all() as Array<
+      Record<string, unknown>
+    >
   ).map<JobApplication>((r) => ({
-    id: r.id,
-    company: r.company,
-    role: r.role,
-    platform: r.platform,
-    status: r.status as JobApplication['status'],
-    appliedDate: r.applied_date,
-    nextActionDate: r.next_action_date,
-    priority: r.priority as JobApplication['priority'],
-    url: r.url,
-    notes: r.notes,
-    updatedAt: r.updated_at,
+    id: String(r.id),
+    company: String(r.company),
+    role: String(r.role),
+    platform: String(r.platform),
+    status: String(r.status) as JobApplication['status'],
+    appliedDate: String(r.applied_date),
+    nextActionDate: String(r.next_action_date),
+    priority: String(r.priority) as JobApplication['priority'],
+    url: String(r.url),
+    notes: String(r.notes),
+    sortOrder: Number(r.sort_order ?? 0),
+    updatedAt: String(r.updated_at),
   }));
 
   const contacts = (
-    db.prepare('SELECT * FROM contacts ORDER BY updated_at DESC').all() as Array<Record<string, string>>
+    db.prepare('SELECT * FROM contacts ORDER BY sort_order ASC, updated_at DESC').all() as Array<
+      Record<string, unknown>
+    >
   ).map<NetworkContact>((r) => ({
-    id: r.id,
-    name: r.name,
-    company: r.company,
-    role: r.role,
-    relationship: r.relationship,
-    channel: r.channel,
-    status: r.status,
-    lastContactDate: r.last_contact_date,
-    notes: r.notes,
-    outreachDraft: r.outreach_draft,
-    updatedAt: r.updated_at,
+    id: String(r.id),
+    name: String(r.name),
+    company: String(r.company),
+    role: String(r.role),
+    relationship: String(r.relationship),
+    channel: String(r.channel),
+    status: String(r.status),
+    lastContactDate: String(r.last_contact_date),
+    notes: String(r.notes),
+    outreachDraft: String(r.outreach_draft),
+    sortOrder: Number(r.sort_order ?? 0),
+    updatedAt: String(r.updated_at),
   }));
 
   const starStories = (
-    db.prepare('SELECT * FROM star_stories ORDER BY updated_at DESC').all() as Array<Record<string, string>>
+    db.prepare('SELECT * FROM star_stories ORDER BY sort_order ASC, updated_at DESC').all() as Array<
+      Record<string, unknown>
+    >
   ).map<StarStory>((r) => ({
-    id: r.id,
-    question: r.question,
-    situation: r.situation,
-    task: r.task,
-    action: r.action,
-    result: r.result,
-    polishedAnswer: r.polished_answer,
-    followUpQuestions: safeJsonParse<string[]>(r.follow_up_questions_json, []),
-    tags: r.tags,
-    updatedAt: r.updated_at,
+    id: String(r.id),
+    question: String(r.question),
+    situation: String(r.situation),
+    task: String(r.task),
+    action: String(r.action),
+    result: String(r.result),
+    polishedAnswer: String(r.polished_answer),
+    followUpQuestions: safeJsonParse<string[]>(String(r.follow_up_questions_json), []),
+    tags: String(r.tags),
+    sortOrder: Number(r.sort_order ?? 0),
+    updatedAt: String(r.updated_at),
   }));
 
   const companyNotebooks = (
-    db.prepare('SELECT * FROM company_notebooks ORDER BY updated_at DESC').all() as Array<
-      Record<string, string>
+    db.prepare('SELECT * FROM company_notebooks ORDER BY sort_order ASC, updated_at DESC').all() as Array<
+      Record<string, unknown>
     >
   ).map<CompanyNotebook>((r) => ({
-    id: r.id,
-    company: r.company,
-    role: r.role,
-    researchMarkdown: r.research_markdown,
-    sources: safeJsonParse(r.sources_json, []),
-    reverseQuestions: safeJsonParse<string[]>(r.reverse_questions_json, []),
-    userNotes: r.user_notes,
-    updatedAt: r.updated_at,
+    id: String(r.id),
+    company: String(r.company),
+    role: String(r.role),
+    researchMarkdown: String(r.research_markdown),
+    sources: safeJsonParse(String(r.sources_json), []),
+    reverseQuestions: safeJsonParse<string[]>(String(r.reverse_questions_json), []),
+    userNotes: String(r.user_notes),
+    sortOrder: Number(r.sort_order ?? 0),
+    updatedAt: String(r.updated_at),
   }));
 
   const mockSessions = (
-    db.prepare('SELECT * FROM mock_sessions ORDER BY created_at DESC').all() as Array<Record<string, string>>
+    db.prepare('SELECT * FROM mock_sessions ORDER BY sort_order ASC, created_at DESC').all() as Array<
+      Record<string, unknown>
+    >
   ).map<MockSession>((r) => ({
-    id: r.id,
-    company: r.company,
-    role: r.role,
+    id: String(r.id),
+    company: String(r.company),
+    role: String(r.role),
     mode: r.mode === 'live-voice' ? 'live-voice' : 'text-chat',
-    persona: r.persona,
-    transcript: safeJsonParse(r.transcript_json, []),
-    feedbackMarkdown: r.feedback_markdown,
-    createdAt: r.created_at,
+    persona: String(r.persona),
+    transcript: safeJsonParse(String(r.transcript_json), []),
+    feedbackMarkdown: String(r.feedback_markdown),
+    sortOrder: Number(r.sort_order ?? 0),
+    createdAt: String(r.created_at),
   }));
 
   return {
@@ -356,9 +480,10 @@ export function getWorkspace(): WorkspaceData {
 
 // CRUD helpers for each table
 export function upsertExperience(item: ExperienceItem): void {
+  const sortOrder = resolveInsertSortOrder('experiences', item.sortOrder);
   db.prepare(
-    `INSERT INTO experiences (id, title, organization, period, description, achievements, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO experiences (id, title, organization, period, description, achievements, sort_order, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        title = excluded.title,
        organization = excluded.organization,
@@ -372,6 +497,7 @@ export function upsertExperience(item: ExperienceItem): void {
     item.period,
     item.description,
     item.achievements,
+    sortOrder,
     item.createdAt
   );
 }
@@ -381,9 +507,10 @@ export function deleteExperience(id: string): void {
 }
 
 export function upsertSkill(item: TransferableSkill): void {
+  const sortOrder = resolveInsertSortOrder('skills', item.sortOrder);
   db.prepare(
-    `INSERT INTO skills (id, name, category, evidence, future_application, phrasing, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO skills (id, name, category, evidence, future_application, phrasing, sort_order, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        name = excluded.name,
        category = excluded.category,
@@ -397,6 +524,7 @@ export function upsertSkill(item: TransferableSkill): void {
     item.evidence,
     item.futureApplication,
     item.phrasing,
+    sortOrder,
     item.createdAt
   );
 }
@@ -406,9 +534,10 @@ export function deleteSkill(id: string): void {
 }
 
 export function upsertCareerPath(item: CareerPathItem): void {
+  const sortOrder = resolveInsertSortOrder('career_paths', item.sortOrder);
   db.prepare(
-    `INSERT INTO career_paths (id, title, industry, fit_reason, leveraged_skills_json, skill_gaps_json, transition_plan, bookmarked, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO career_paths (id, title, industry, fit_reason, leveraged_skills_json, skill_gaps_json, transition_plan, bookmarked, sort_order, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        title = excluded.title,
        industry = excluded.industry,
@@ -426,6 +555,7 @@ export function upsertCareerPath(item: CareerPathItem): void {
     JSON.stringify(item.skillGaps),
     item.transitionPlan,
     item.bookmarked ? 1 : 0,
+    sortOrder,
     item.createdAt
   );
 }
@@ -435,9 +565,10 @@ export function deleteCareerPath(id: string): void {
 }
 
 export function upsertDocument(item: TailoredDocument): void {
+  const sortOrder = resolveInsertSortOrder('documents', item.sortOrder);
   db.prepare(
-    `INSERT INTO documents (id, company, role, job_description, resume_summary, resume_bullets, cover_letter, ats_keywords_json, customization_tips_json, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO documents (id, company, role, job_description, resume_summary, resume_bullets, cover_letter, ats_keywords_json, customization_tips_json, sort_order, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        company = excluded.company,
        role = excluded.role,
@@ -457,6 +588,7 @@ export function upsertDocument(item: TailoredDocument): void {
     item.coverLetter,
     JSON.stringify(item.atsKeywords),
     JSON.stringify(item.customizationTips),
+    sortOrder,
     item.createdAt
   );
 }
@@ -466,9 +598,10 @@ export function deleteDocument(id: string): void {
 }
 
 export function upsertApplication(item: JobApplication): void {
+  const sortOrder = resolveInsertSortOrder('applications', item.sortOrder);
   db.prepare(
-    `INSERT INTO applications (id, company, role, platform, status, applied_date, next_action_date, priority, url, notes, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO applications (id, company, role, platform, status, applied_date, next_action_date, priority, url, notes, sort_order, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        company = excluded.company,
        role = excluded.role,
@@ -491,6 +624,7 @@ export function upsertApplication(item: JobApplication): void {
     item.priority,
     item.url,
     item.notes,
+    sortOrder,
     item.updatedAt
   );
 }
@@ -500,9 +634,10 @@ export function deleteApplication(id: string): void {
 }
 
 export function upsertContact(item: NetworkContact): void {
+  const sortOrder = resolveInsertSortOrder('contacts', item.sortOrder);
   db.prepare(
-    `INSERT INTO contacts (id, name, company, role, relationship, channel, status, last_contact_date, notes, outreach_draft, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO contacts (id, name, company, role, relationship, channel, status, last_contact_date, notes, outreach_draft, sort_order, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        name = excluded.name,
        company = excluded.company,
@@ -525,6 +660,7 @@ export function upsertContact(item: NetworkContact): void {
     item.lastContactDate,
     item.notes,
     item.outreachDraft,
+    sortOrder,
     item.updatedAt
   );
 }
@@ -534,9 +670,10 @@ export function deleteContact(id: string): void {
 }
 
 export function upsertStarStory(item: StarStory): void {
+  const sortOrder = resolveInsertSortOrder('star_stories', item.sortOrder);
   db.prepare(
-    `INSERT INTO star_stories (id, question, situation, task, action, result, polished_answer, follow_up_questions_json, tags, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO star_stories (id, question, situation, task, action, result, polished_answer, follow_up_questions_json, tags, sort_order, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        question = excluded.question,
        situation = excluded.situation,
@@ -557,6 +694,7 @@ export function upsertStarStory(item: StarStory): void {
     item.polishedAnswer,
     JSON.stringify(item.followUpQuestions),
     item.tags,
+    sortOrder,
     item.updatedAt
   );
 }
@@ -566,9 +704,10 @@ export function deleteStarStory(id: string): void {
 }
 
 export function upsertCompanyNotebook(item: CompanyNotebook): void {
+  const sortOrder = resolveInsertSortOrder('company_notebooks', item.sortOrder);
   db.prepare(
-    `INSERT INTO company_notebooks (id, company, role, research_markdown, sources_json, reverse_questions_json, user_notes, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO company_notebooks (id, company, role, research_markdown, sources_json, reverse_questions_json, user_notes, sort_order, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        company = excluded.company,
        role = excluded.role,
@@ -585,6 +724,7 @@ export function upsertCompanyNotebook(item: CompanyNotebook): void {
     JSON.stringify(item.sources),
     JSON.stringify(item.reverseQuestions),
     item.userNotes,
+    sortOrder,
     item.updatedAt
   );
 }
@@ -594,9 +734,10 @@ export function deleteCompanyNotebook(id: string): void {
 }
 
 export function upsertMockSession(item: MockSession): void {
+  const sortOrder = resolveInsertSortOrder('mock_sessions', item.sortOrder);
   db.prepare(
-    `INSERT INTO mock_sessions (id, company, role, mode, persona, transcript_json, feedback_markdown, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO mock_sessions (id, company, role, mode, persona, transcript_json, feedback_markdown, sort_order, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        company = excluded.company,
        role = excluded.role,
@@ -612,6 +753,7 @@ export function upsertMockSession(item: MockSession): void {
     item.persona,
     JSON.stringify(item.transcript),
     item.feedbackMarkdown,
+    sortOrder,
     item.createdAt
   );
 }
@@ -651,15 +793,33 @@ export function replaceEntireWorkspace(data: WorkspaceData): void {
     setKv('followUp', payload.followUp);
     setKv('advisorChat', payload.advisorChat ?? []);
 
-    for (const item of payload.experiences ?? []) upsertExperience(item);
-    for (const item of payload.skills ?? []) upsertSkill(item);
-    for (const item of payload.careerPaths ?? []) upsertCareerPath(item);
-    for (const item of payload.documents ?? []) upsertDocument(item);
-    for (const item of payload.applications ?? []) upsertApplication(item);
-    for (const item of payload.contacts ?? []) upsertContact(item);
-    for (const item of payload.starStories ?? []) upsertStarStory(item);
-    for (const item of payload.companyNotebooks ?? []) upsertCompanyNotebook(item);
-    for (const item of payload.mockSessions ?? []) upsertMockSession(item);
+    (payload.experiences ?? []).forEach((item, idx) =>
+      upsertExperience({ ...item, sortOrder: typeof item.sortOrder === 'number' ? item.sortOrder : idx })
+    );
+    (payload.skills ?? []).forEach((item, idx) =>
+      upsertSkill({ ...item, sortOrder: typeof item.sortOrder === 'number' ? item.sortOrder : idx })
+    );
+    (payload.careerPaths ?? []).forEach((item, idx) =>
+      upsertCareerPath({ ...item, sortOrder: typeof item.sortOrder === 'number' ? item.sortOrder : idx })
+    );
+    (payload.documents ?? []).forEach((item, idx) =>
+      upsertDocument({ ...item, sortOrder: typeof item.sortOrder === 'number' ? item.sortOrder : idx })
+    );
+    (payload.applications ?? []).forEach((item, idx) =>
+      upsertApplication({ ...item, sortOrder: typeof item.sortOrder === 'number' ? item.sortOrder : idx })
+    );
+    (payload.contacts ?? []).forEach((item, idx) =>
+      upsertContact({ ...item, sortOrder: typeof item.sortOrder === 'number' ? item.sortOrder : idx })
+    );
+    (payload.starStories ?? []).forEach((item, idx) =>
+      upsertStarStory({ ...item, sortOrder: typeof item.sortOrder === 'number' ? item.sortOrder : idx })
+    );
+    (payload.companyNotebooks ?? []).forEach((item, idx) =>
+      upsertCompanyNotebook({ ...item, sortOrder: typeof item.sortOrder === 'number' ? item.sortOrder : idx })
+    );
+    (payload.mockSessions ?? []).forEach((item, idx) =>
+      upsertMockSession({ ...item, sortOrder: typeof item.sortOrder === 'number' ? item.sortOrder : idx })
+    );
   });
 
   tx(data);

@@ -21,6 +21,7 @@ import {
   getDatabaseStats,
   getWorkspace,
   importSqliteBuffer,
+  reorderEntities,
   replaceEntireWorkspace,
   setKv,
   setStepCompleted,
@@ -55,7 +56,7 @@ import {
   generateTrackerAdvice,
 } from './server/gemini.ts';
 import { createEmptyWorkspace, STEPS } from './src/constants/steps.ts';
-import type { StepId, WorkspaceData } from './src/types.ts';
+import type { ReorderableEntity, StepId, WorkspaceData } from './src/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -69,6 +70,18 @@ const ALLOWED_KV_KEYS = new Set([
   'interviewPrep',
   'followUp',
   'advisorChat',
+]);
+
+const ALLOWED_REORDER_ENTITIES = new Set<ReorderableEntity>([
+  'experiences',
+  'skills',
+  'careerPaths',
+  'documents',
+  'applications',
+  'contacts',
+  'starStories',
+  'companyNotebooks',
+  'mockSessions',
 ]);
 
 function asStr(val: unknown, maxLen = 10000): string {
@@ -532,6 +545,30 @@ async function startServer() {
   app.delete('/api/mock-sessions/:id', (req, res) => {
     deleteMockSession(asStr(req.params.id, 80));
     res.json({ workspace: getWorkspace(), stats: getDatabaseStats() });
+  });
+
+  // Reorder persisted lists
+  app.put('/api/reorder/:entity', (req, res) => {
+    const entity = req.params.entity as ReorderableEntity;
+    if (!ALLOWED_REORDER_ENTITIES.has(entity)) {
+      res.status(400).json({ error: '並び替え対象の指定が不正です。' });
+      return;
+    }
+    const rawIds = req.body?.orderedIds;
+    if (!Array.isArray(rawIds) || rawIds.length > 2000) {
+      res.status(400).json({ error: '並び順データが不正です。' });
+      return;
+    }
+    const orderedIds = rawIds
+      .filter((id): id is string => typeof id === 'string')
+      .map((id) => id.slice(0, 80))
+      .filter(Boolean);
+    try {
+      reorderEntities(entity, orderedIds);
+      res.json({ workspace: getWorkspace(), stats: getDatabaseStats() });
+    } catch (err) {
+      res.status(500).json({ error: formatError(err) });
+    }
   });
 
   // ---- Data Import / Export & Local SQLite Backup ----

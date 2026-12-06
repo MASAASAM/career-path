@@ -12,10 +12,12 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { apiRequest, saveKvSection, type WorkspaceResponse } from '../../lib/api.ts';
+import { apiRequest, reorderEntitiesApi, saveKvSection, type WorkspaceResponse } from '../../lib/api.ts';
 import { downloadTextFile } from '../../lib/csv.ts';
 import { exportWorkspaceToPdf } from '../../lib/pdfExport.ts';
+import { moveItem, moveItemById, useDragReorder } from '../../lib/reorder.ts';
 import type { PlanTask, TailoredDocument, WorkspaceData } from '../../types.ts';
+import { ReorderControls } from '../ReorderControls.tsx';
 
 interface PhaseProps {
   workspace: WorkspaceData;
@@ -157,6 +159,16 @@ export function Step4JobPlan({ workspace, onSync, onError }: PhaseProps) {
     persistPlan({ ...plan, tasks: [...plan.tasks, item] });
     setNewTaskTitle('');
   };
+
+  const moveTask = (index: number, delta: number) => {
+    const nextTasks = moveItem(plan.tasks, index, index + delta);
+    persistPlan({ ...plan, tasks: nextTasks });
+  };
+
+  const taskDrag = useDragReorder((draggedId, targetId) => {
+    const nextTasks = moveItemById(plan.tasks, draggedId, targetId);
+    persistPlan({ ...plan, tasks: nextTasks });
+  });
 
   const doneCount = plan.tasks.filter((t) => t.completed).length;
 
@@ -348,10 +360,16 @@ export function Step4JobPlan({ workspace, onSync, onError }: PhaseProps) {
           </div>
         ) : (
           <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg">
-            {plan.tasks.map((task) => {
+            {plan.tasks.map((task, idx) => {
               const isEditing = editingTaskId === task.id;
               return (
-                <div key={task.id} className="p-4 hover:bg-slate-50/70 transition-colors">
+                <div
+                  key={task.id}
+                  {...taskDrag.getDragProps(task.id, !isEditing && plan.tasks.length > 1)}
+                  className={`p-4 hover:bg-slate-50/70 transition-colors ${
+                    taskDrag.dragOverId === task.id ? 'bg-blue-50/70 ring-1 ring-inset ring-blue-300' : ''
+                  } ${taskDrag.draggingId === task.id ? 'opacity-50' : ''}`}
+                >
                   {isEditing ? (
                     <div className="space-y-3">
                       <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
@@ -435,6 +453,13 @@ export function Step4JobPlan({ workspace, onSync, onError }: PhaseProps) {
                         </div>
                       </button>
                       <div className="flex items-center gap-1 shrink-0">
+                        <ReorderControls
+                          index={idx}
+                          total={plan.tasks.length}
+                          onMoveUp={() => moveTask(idx, -1)}
+                          onMoveDown={() => moveTask(idx, 1)}
+                          compact
+                        />
                         <button
                           type="button"
                           onClick={() => startEditTask(task)}
@@ -565,6 +590,22 @@ export function Step5Documents({ workspace, onSync, onError }: PhaseProps) {
     }
   };
 
+  const handleReorderDocs = async (nextDocs: TailoredDocument[]) => {
+    try {
+      const res = await reorderEntitiesApi(
+        'documents',
+        nextDocs.map((d) => d.id)
+      );
+      onSync(res);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : '並び替えの保存に失敗しました。');
+    }
+  };
+
+  const docDrag = useDragReorder((draggedId, targetId) => {
+    handleReorderDocs(moveItemById(workspace.documents, draggedId, targetId));
+  });
+
   const copyField = (field: string, text: string) => {
     navigator.clipboard.writeText(text);
     setCopiedField(field);
@@ -651,11 +692,14 @@ export function Step5Documents({ workspace, onSync, onError }: PhaseProps) {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Saved Documents List */}
           <div className="lg:col-span-4 border border-slate-200 rounded-lg divide-y divide-slate-200">
-            {workspace.documents.map((doc) => (
+            {workspace.documents.map((doc, idx) => (
               <div
                 key={doc.id}
+                {...docDrag.getDragProps(doc.id, workspace.documents.length > 1)}
                 className={`p-3.5 flex items-start justify-between gap-2 cursor-pointer transition-colors ${
                   activeDoc?.id === doc.id ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                } ${docDrag.dragOverId === doc.id ? 'ring-1 ring-inset ring-blue-400 bg-blue-50' : ''} ${
+                  docDrag.draggingId === doc.id ? 'opacity-50' : ''
                 }`}
                 onClick={() => setActiveDocId(doc.id)}
               >
@@ -666,17 +710,26 @@ export function Step5Documents({ workspace, onSync, onError }: PhaseProps) {
                     {doc.createdAt.slice(0, 10)}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleDeleteDoc(doc.id);
-                  }}
-                  className="p-1.5 text-slate-400 hover:text-red-600 rounded-md shrink-0"
-                  aria-label="書類を削除"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                <div className="flex items-center gap-0.5 shrink-0">
+                  <ReorderControls
+                    index={idx}
+                    total={workspace.documents.length}
+                    onMoveUp={() => handleReorderDocs(moveItem(workspace.documents, idx, idx - 1))}
+                    onMoveDown={() => handleReorderDocs(moveItem(workspace.documents, idx, idx + 1))}
+                    compact
+                  />
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleDeleteDoc(doc.id);
+                    }}
+                    className="p-1.5 text-slate-400 hover:text-red-600 rounded-md shrink-0"
+                    aria-label="書類を削除"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>
@@ -1112,6 +1165,14 @@ export function Step6OnlinePresence({ workspace, onSync, onError }: PhaseProps) 
                           }
                           placeholder="チェック項目を入力"
                           className="flex-1 px-2.5 py-1.5 text-sm border border-slate-300 rounded-md"
+                        />
+                        <ReorderControls
+                          index={idx}
+                          total={auditDraft.length}
+                          onMoveUp={() => setAuditDraft(moveItem(auditDraft, idx, idx - 1))}
+                          onMoveDown={() => setAuditDraft(moveItem(auditDraft, idx, idx + 1))}
+                          showGrip={false}
+                          compact
                         />
                         <button
                           type="button"

@@ -20,7 +20,8 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { apiRequest, saveKvSection, type WorkspaceResponse } from '../../lib/api.ts';
+import { apiRequest, reorderEntitiesApi, saveKvSection, type WorkspaceResponse } from '../../lib/api.ts';
+import { moveItem, moveItemById, useDragReorder } from '../../lib/reorder.ts';
 import type {
   CompanyNotebook,
   CustomInterviewerPersona,
@@ -29,6 +30,7 @@ import type {
   StarStory,
   WorkspaceData,
 } from '../../types.ts';
+import { ReorderControls } from '../ReorderControls.tsx';
 import { SimpleMarkdown } from '../SimpleMarkdown.tsx';
 
 interface PhaseProps {
@@ -243,6 +245,14 @@ export function Step10InterviewPrep({ workspace, onSync, onError }: PhaseProps) 
                       }
                       placeholder="準備項目を入力"
                       className="flex-1 px-2.5 py-1.5 text-sm border border-slate-300 rounded-md"
+                    />
+                    <ReorderControls
+                      index={idx}
+                      total={checklistDraft.length}
+                      onMoveUp={() => setChecklistDraft(moveItem(checklistDraft, idx, idx - 1))}
+                      onMoveDown={() => setChecklistDraft(moveItem(checklistDraft, idx, idx + 1))}
+                      showGrip={false}
+                      compact
                     />
                     <button
                       type="button"
@@ -652,6 +662,38 @@ export function Step11StarAndResearch({ workspace, onSync, onError }: PhaseProps
     }
   };
 
+  const handleReorderStars = async (nextStories: StarStory[]) => {
+    try {
+      const res = await reorderEntitiesApi(
+        'starStories',
+        nextStories.map((s) => s.id)
+      );
+      onSync(res);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : '並び替えの保存に失敗しました。');
+    }
+  };
+
+  const starDrag = useDragReorder((draggedId, targetId) => {
+    handleReorderStars(moveItemById(workspace.starStories, draggedId, targetId));
+  });
+
+  const handleReorderNotebooks = async (nextNotebooks: CompanyNotebook[]) => {
+    try {
+      const res = await reorderEntitiesApi(
+        'companyNotebooks',
+        nextNotebooks.map((n) => n.id)
+      );
+      onSync(res);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : '並び替えの保存に失敗しました。');
+    }
+  };
+
+  const notebookDrag = useDragReorder((draggedId, targetId) => {
+    handleReorderNotebooks(moveItemById(workspace.companyNotebooks, draggedId, targetId));
+  });
+
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit">
@@ -826,14 +868,27 @@ export function Step11StarAndResearch({ workspace, onSync, onError }: PhaseProps
               </div>
             ) : (
               <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg">
-                {workspace.starStories.map((s) => (
-                  <div key={s.id} className="p-4 space-y-2">
+                {workspace.starStories.map((s, idx) => (
+                  <div
+                    key={s.id}
+                    {...starDrag.getDragProps(s.id, workspace.starStories.length > 1)}
+                    className={`p-4 space-y-2 transition-colors ${
+                      starDrag.dragOverId === s.id ? 'bg-blue-50/70 ring-1 ring-inset ring-blue-300' : ''
+                    } ${starDrag.draggingId === s.id ? 'opacity-50' : ''}`}
+                  >
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <div className="text-sm font-semibold text-slate-900">{s.question}</div>
                         {s.tags && <div className="text-xs text-slate-500 mt-0.5">{s.tags}</div>}
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
+                        <ReorderControls
+                          index={idx}
+                          total={workspace.starStories.length}
+                          onMoveUp={() => handleReorderStars(moveItem(workspace.starStories, idx, idx - 1))}
+                          onMoveDown={() => handleReorderStars(moveItem(workspace.starStories, idx, idx + 1))}
+                          compact
+                        />
                         <button
                           type="button"
                           onClick={() => loadStarForEdit(s)}
@@ -937,12 +992,15 @@ export function Step11StarAndResearch({ workspace, onSync, onError }: PhaseProps
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               <div className="lg:col-span-4 border border-slate-200 rounded-lg divide-y divide-slate-200">
-                {workspace.companyNotebooks.map((nb) => (
+                {workspace.companyNotebooks.map((nb, idx) => (
                   <div
                     key={nb.id}
+                    {...notebookDrag.getDragProps(nb.id, workspace.companyNotebooks.length > 1)}
                     onClick={() => setActiveNotebookId(nb.id)}
-                    className={`p-3.5 flex items-start justify-between gap-2 cursor-pointer ${
+                    className={`p-3.5 flex items-start justify-between gap-2 cursor-pointer transition-colors ${
                       activeNotebook?.id === nb.id ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                    } ${notebookDrag.dragOverId === nb.id ? 'ring-1 ring-inset ring-blue-400 bg-blue-50' : ''} ${
+                      notebookDrag.draggingId === nb.id ? 'opacity-50' : ''
                     }`}
                   >
                     <div className="min-w-0">
@@ -952,17 +1010,26 @@ export function Step11StarAndResearch({ workspace, onSync, onError }: PhaseProps
                         {nb.updatedAt.slice(0, 10)} · 参照 {nb.sources.length} 件
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDeleteNotebook(nb.id);
-                      }}
-                      className="p-1 text-slate-400 hover:text-red-600 shrink-0"
-                      aria-label="ノート削除"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <ReorderControls
+                        index={idx}
+                        total={workspace.companyNotebooks.length}
+                        onMoveUp={() => handleReorderNotebooks(moveItem(workspace.companyNotebooks, idx, idx - 1))}
+                        onMoveDown={() => handleReorderNotebooks(moveItem(workspace.companyNotebooks, idx, idx + 1))}
+                        compact
+                      />
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteNotebook(nb.id);
+                        }}
+                        className="p-1 text-slate-400 hover:text-red-600 shrink-0"
+                        aria-label="ノート削除"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1555,6 +1622,22 @@ export function Step12MockAndFollowUp({
     }
   };
 
+  const handleReorderSessions = async (nextSessions: MockSession[]) => {
+    try {
+      const res = await reorderEntitiesApi(
+        'mockSessions',
+        nextSessions.map((s) => s.id)
+      );
+      onSync(res);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : '並び替えの保存に失敗しました。');
+    }
+  };
+
+  const sessionDrag = useDragReorder((draggedId, targetId) => {
+    handleReorderSessions(moveItemById(workspace.mockSessions, draggedId, targetId));
+  });
+
   // Follow-up handlers
   const handleGenerateFollowUp = async () => {
     if (!followUp.company.trim()) return;
@@ -1912,10 +1995,17 @@ export function Step12MockAndFollowUp({
             <section className="space-y-3">
               <h3 className="text-sm font-semibold text-slate-900">SQLiteに保存済みの模擬面接履歴</h3>
               <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg">
-                {workspace.mockSessions.map((sess) => {
+                {workspace.mockSessions.map((sess, idx) => {
                   const isEditing = editingSessionId === sess.id;
                   return (
-                    <details key={sess.id} open={isEditing || undefined} className="group p-4">
+                    <details
+                      key={sess.id}
+                      open={isEditing || undefined}
+                      {...sessionDrag.getDragProps(sess.id, !isEditing && workspace.mockSessions.length > 1)}
+                      className={`group p-4 transition-colors ${
+                        sessionDrag.dragOverId === sess.id ? 'bg-blue-50/70 ring-1 ring-inset ring-blue-300' : ''
+                      } ${sessionDrag.draggingId === sess.id ? 'opacity-50' : ''}`}
+                    >
                       <summary className="flex items-center justify-between gap-3 cursor-pointer list-none">
                         <div className="min-w-0">
                           <div className="text-sm font-semibold text-slate-900">
@@ -1930,6 +2020,13 @@ export function Step12MockAndFollowUp({
                           </div>
                         </div>
                         <div className="flex items-center gap-1 shrink-0">
+                          <ReorderControls
+                            index={idx}
+                            total={workspace.mockSessions.length}
+                            onMoveUp={() => handleReorderSessions(moveItem(workspace.mockSessions, idx, idx - 1))}
+                            onMoveDown={() => handleReorderSessions(moveItem(workspace.mockSessions, idx, idx + 1))}
+                            compact
+                          />
                           <button
                             type="button"
                             onClick={(e) => {
@@ -2204,6 +2301,14 @@ export function Step12MockAndFollowUp({
                           }
                           placeholder="チェック項目を入力"
                           className="flex-1 px-2.5 py-1.5 text-sm border border-slate-300 rounded-md"
+                        />
+                        <ReorderControls
+                          index={idx}
+                          total={fuChecklistDraft.length}
+                          onMoveUp={() => setFuChecklistDraft(moveItem(fuChecklistDraft, idx, idx - 1))}
+                          onMoveDown={() => setFuChecklistDraft(moveItem(fuChecklistDraft, idx, idx + 1))}
+                          showGrip={false}
+                          compact
                         />
                         <button
                           type="button"

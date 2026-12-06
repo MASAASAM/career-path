@@ -10,8 +10,10 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { apiRequest, saveKvSection, type WorkspaceResponse } from '../../lib/api.ts';
+import { apiRequest, reorderEntitiesApi, saveKvSection, type WorkspaceResponse } from '../../lib/api.ts';
+import { moveItem, moveItemById, useDragReorder } from '../../lib/reorder.ts';
 import type { CareerPathItem, ExperienceItem, TransferableSkill, WorkspaceData } from '../../types.ts';
+import { ReorderControls } from '../ReorderControls.tsx';
 
 interface PhaseProps {
   workspace: WorkspaceData;
@@ -188,15 +190,48 @@ export function Step1Skills({ workspace, onSync, onError }: PhaseProps) {
     }
   };
 
+  const handleReorderExperiences = async (nextList: ExperienceItem[]) => {
+    try {
+      const res = await reorderEntitiesApi(
+        'experiences',
+        nextList.map((e) => e.id)
+      );
+      onSync(res);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : '経験の並び替えに失敗しました。');
+    }
+  };
+
+  const handleReorderSkills = async (nextList: TransferableSkill[]) => {
+    try {
+      const res = await reorderEntitiesApi(
+        'skills',
+        nextList.map((s) => s.id)
+      );
+      onSync(res);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'スキルの並び替えに失敗しました。');
+    }
+  };
+
+  const expDrag = useDragReorder((draggedId, targetId) => {
+    handleReorderExperiences(moveItemById(workspace.experiences, draggedId, targetId));
+  });
+
+  const skillDrag = useDragReorder((draggedId, targetId) => {
+    handleReorderSkills(moveItemById(workspace.skills, draggedId, targetId));
+  });
+
   return (
     <div className="space-y-10">
       {/* Section 1: Experience Input */}
       <section className="space-y-5">
         <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-200 pb-3">
           <h2 className="text-base font-semibold text-slate-900">1. 過去の業務・プロジェクト経験を記録</h2>
-          <span className="text-xs text-slate-500 font-mono tabular-nums">
-            登録済み {workspace.experiences.length} 件
-          </span>
+          <div className="flex items-center gap-3 text-xs text-slate-500">
+            {workspace.experiences.length > 1 && <span>ドラッグまたは上下ボタンで並び替え可</span>}
+            <span className="font-mono tabular-nums">登録済み {workspace.experiences.length} 件</span>
+          </div>
         </div>
 
         <form onSubmit={handleAddExperience} className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -271,7 +306,7 @@ export function Step1Skills({ workspace, onSync, onError }: PhaseProps) {
           </div>
         ) : (
           <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg">
-            {workspace.experiences.map((exp: ExperienceItem) =>
+            {workspace.experiences.map((exp: ExperienceItem, idx: number) =>
               editingExpId === exp.id && editExp ? (
                 <form
                   key={exp.id}
@@ -347,7 +382,13 @@ export function Step1Skills({ workspace, onSync, onError }: PhaseProps) {
                   </div>
                 </form>
               ) : (
-                <div key={exp.id} className="p-4 flex items-start justify-between gap-4">
+                <div
+                  key={exp.id}
+                  {...expDrag.getDragProps(exp.id, workspace.experiences.length > 1 && !editingExpId)}
+                  className={`p-4 flex items-start justify-between gap-4 transition-colors ${
+                    expDrag.dragOverId === exp.id ? 'bg-blue-50/60 ring-2 ring-inset ring-blue-500/40' : ''
+                  } ${expDrag.draggingId === exp.id ? 'opacity-50' : ''}`}
+                >
                   <div className="space-y-1.5 min-w-0">
                     <div className="text-sm font-semibold text-slate-900">{exp.title}</div>
                     <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2">
@@ -366,6 +407,12 @@ export function Step1Skills({ workspace, onSync, onError }: PhaseProps) {
                     )}
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
+                    <ReorderControls
+                      index={idx}
+                      total={workspace.experiences.length}
+                      onMoveUp={() => handleReorderExperiences(moveItem(workspace.experiences, idx, idx - 1))}
+                      onMoveDown={() => handleReorderExperiences(moveItem(workspace.experiences, idx, idx + 1))}
+                    />
                     <button
                       type="button"
                       onClick={() => startEditExperience(exp)}
@@ -493,7 +540,7 @@ export function Step1Skills({ workspace, onSync, onError }: PhaseProps) {
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {workspace.skills.map((skill: TransferableSkill) =>
+            {workspace.skills.map((skill: TransferableSkill, idx: number) =>
               editingSkillId === skill.id && editSkill ? (
                 <form
                   key={skill.id}
@@ -569,13 +616,26 @@ export function Step1Skills({ workspace, onSync, onError }: PhaseProps) {
                   </div>
                 </form>
               ) : (
-                <article key={skill.id} className="p-5 bg-white border border-slate-200 rounded-lg space-y-2.5">
+                <article
+                  key={skill.id}
+                  {...skillDrag.getDragProps(skill.id, workspace.skills.length > 1 && !editingSkillId)}
+                  className={`p-5 bg-white border border-slate-200 rounded-lg space-y-2.5 transition-colors ${
+                    skillDrag.dragOverId === skill.id ? 'bg-blue-50/50 ring-2 ring-blue-500/40 border-blue-300' : ''
+                  } ${skillDrag.draggingId === skill.id ? 'opacity-50' : ''}`}
+                >
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <div className="text-xs text-slate-500">{skill.category}</div>
                       <h3 className="text-sm font-semibold text-slate-900 mt-0.5">{skill.name}</h3>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
+                      <ReorderControls
+                        index={idx}
+                        total={workspace.skills.length}
+                        compact
+                        onMoveUp={() => handleReorderSkills(moveItem(workspace.skills, idx, idx - 1))}
+                        onMoveDown={() => handleReorderSkills(moveItem(workspace.skills, idx, idx + 1))}
+                      />
                       <button
                         type="button"
                         onClick={() => startEditSkill(skill)}
@@ -830,6 +890,14 @@ export function Step2Identity({ workspace, onSync, onError }: PhaseProps) {
             <div className="space-y-2">
               {form.valueProps.map((vp, idx) => (
                 <div key={idx} className="flex items-center gap-2">
+                  <ReorderControls
+                    index={idx}
+                    total={form.valueProps.length}
+                    showGrip={false}
+                    compact
+                    onMoveUp={() => setForm({ ...form, valueProps: moveItem(form.valueProps, idx, idx - 1) })}
+                    onMoveDown={() => setForm({ ...form, valueProps: moveItem(form.valueProps, idx, idx + 1) })}
+                  />
                   <input
                     type="text"
                     value={vp}
@@ -1012,6 +1080,22 @@ export function Step3CareerDreamer({ workspace, onSync, onError }: PhaseProps) {
     }
   };
 
+  const handleReorderPaths = async (nextList: CareerPathItem[]) => {
+    try {
+      const res = await reorderEntitiesApi(
+        'careerPaths',
+        nextList.map((p) => p.id)
+      );
+      onSync(res);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'キャリア候補の並び替えに失敗しました。');
+    }
+  };
+
+  const pathDrag = useDragReorder((draggedId, targetId) => {
+    handleReorderPaths(moveItemById(workspace.careerPaths, draggedId, targetId));
+  });
+
   return (
     <div className="space-y-8">
       <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -1077,7 +1161,7 @@ export function Step3CareerDreamer({ workspace, onSync, onError }: PhaseProps) {
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          {workspace.careerPaths.map((path) =>
+          {workspace.careerPaths.map((path, idx) =>
             editingPathId === path.id && editPath ? (
               <form
                 key={path.id}
@@ -1162,7 +1246,13 @@ export function Step3CareerDreamer({ workspace, onSync, onError }: PhaseProps) {
                 </div>
               </form>
             ) : (
-              <article key={path.id} className="p-5 border border-slate-200 rounded-lg bg-white space-y-3">
+              <article
+                key={path.id}
+                {...pathDrag.getDragProps(path.id, workspace.careerPaths.length > 1 && !editingPathId)}
+                className={`p-5 border border-slate-200 rounded-lg bg-white space-y-3 transition-colors ${
+                  pathDrag.dragOverId === path.id ? 'bg-blue-50/50 ring-2 ring-blue-500/40 border-blue-300' : ''
+                } ${pathDrag.draggingId === path.id ? 'opacity-50' : ''}`}
+              >
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <div className="text-xs text-slate-500 flex items-center gap-2">
@@ -1177,6 +1267,13 @@ export function Step3CareerDreamer({ workspace, onSync, onError }: PhaseProps) {
                     <h3 className="text-base font-semibold text-slate-900 mt-0.5">{path.title}</h3>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
+                    <ReorderControls
+                      index={idx}
+                      total={workspace.careerPaths.length}
+                      compact
+                      onMoveUp={() => handleReorderPaths(moveItem(workspace.careerPaths, idx, idx - 1))}
+                      onMoveDown={() => handleReorderPaths(moveItem(workspace.careerPaths, idx, idx + 1))}
+                    />
                     <button
                       type="button"
                       onClick={() => startEditPath(path)}

@@ -16,6 +16,7 @@ export interface ExperienceItem {
   period: string;
   description: string;
   achievements: string;
+  sortOrder?: number;
   createdAt: string;
 }
 
@@ -26,6 +27,7 @@ export interface TransferableSkill {
   evidence: string;
   futureApplication: string;
   phrasing: string;
+  sortOrder?: number;
   createdAt: string;
 }
 
@@ -50,6 +52,7 @@ export interface CareerPathItem {
   skillGaps: string[];
   transitionPlan: string;
   bookmarked: boolean;
+  sortOrder?: number;
   createdAt: string;
 }
 
@@ -88,6 +91,7 @@ export interface TailoredDocument {
   coverLetter: string;
   atsKeywords: string[];
   customizationTips: string[];
+  sortOrder?: number;
   createdAt: string;
 }
 
@@ -123,6 +127,7 @@ export interface JobApplication {
   priority: ApplicationPriority;
   url: string;
   notes: string;
+  sortOrder?: number;
   updatedAt: string;
 }
 
@@ -137,6 +142,7 @@ export interface NetworkContact {
   lastContactDate: string;
   notes: string;
   outreachDraft: string;
+  sortOrder?: number;
   updatedAt: string;
 }
 
@@ -169,6 +175,7 @@ export interface StarStory {
   polishedAnswer: string;
   followUpQuestions: string[];
   tags: string;
+  sortOrder?: number;
   updatedAt: string;
 }
 
@@ -185,6 +192,7 @@ export interface CompanyNotebook {
   sources: GroundingSource[];
   reverseQuestions: string[];
   userNotes: string;
+  sortOrder?: number;
   updatedAt: string;
 }
 
@@ -202,8 +210,20 @@ export interface MockSession {
   persona: string;
   transcript: MockTurn[];
   feedbackMarkdown: string;
+  sortOrder?: number;
   createdAt: string;
 }
+
+export type ReorderableEntity =
+  | 'experiences'
+  | 'skills'
+  | 'careerPaths'
+  | 'documents'
+  | 'applications'
+  | 'contacts'
+  | 'starStories'
+  | 'companyNotebooks'
+  | 'mockSessions';
 
 export interface CustomInterviewerPersona {
   id: string;

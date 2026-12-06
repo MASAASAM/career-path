@@ -16,13 +16,14 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { apiRequest, saveKvSection, type WorkspaceResponse } from '../../lib/api.ts';
+import { apiRequest, reorderEntitiesApi, saveKvSection, type WorkspaceResponse } from '../../lib/api.ts';
 import {
   applicationsToCsv,
   applicationsToTsv,
   downloadTextFile,
   parseCsvApplications,
 } from '../../lib/csv.ts';
+import { moveItem, moveItemById, useDragReorder } from '../../lib/reorder.ts';
 import type {
   ApplicationPriority,
   ApplicationStatus,
@@ -30,6 +31,7 @@ import type {
   NetworkContact,
   WorkspaceData,
 } from '../../types.ts';
+import { ReorderControls } from '../ReorderControls.tsx';
 import { SimpleMarkdown } from '../SimpleMarkdown.tsx';
 
 interface PhaseProps {
@@ -192,6 +194,25 @@ export function Step7Tracker({ workspace, onSync, onError }: PhaseProps) {
       onError(err instanceof Error ? err.message : '削除に失敗しました。');
     }
   };
+
+  const isFiltered = search.trim() !== '' || statusFilter !== 'すべて';
+
+  const handleReorderApps = async (nextApps: JobApplication[]) => {
+    try {
+      const res = await reorderEntitiesApi(
+        'applications',
+        nextApps.map((a) => a.id)
+      );
+      onSync(res);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : '並び替えの保存に失敗しました。');
+    }
+  };
+
+  const appDrag = useDragReorder((draggedId, targetId) => {
+    if (isFiltered) return;
+    handleReorderApps(moveItemById(workspace.applications, draggedId, targetId));
+  });
 
   const handleExportCsv = () => {
     const csv = applicationsToCsv(workspace.applications);
@@ -479,24 +500,52 @@ export function Step7Tracker({ workspace, onSync, onError }: PhaseProps) {
           条件に一致する応募データがありません。「応募を追加」または「CSV取込」から管理を開始してください。
         </div>
       ) : (
-        <div className="border border-slate-200 rounded-lg overflow-x-auto">
-          <table className="w-full text-left border-collapse text-sm">
-            <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500">
-                <th className="py-2.5 px-3.5 whitespace-nowrap">企業 / ポジション</th>
-                <th className="py-2.5 px-3 whitespace-nowrap">経路</th>
-                <th className="py-2.5 px-3 whitespace-nowrap">ステータス</th>
-                <th className="py-2.5 px-3 whitespace-nowrap">優先</th>
-                <th className="py-2.5 px-3 whitespace-nowrap">応募日</th>
-                <th className="py-2.5 px-3 whitespace-nowrap">次回期限</th>
-                <th className="py-2.5 px-3 whitespace-nowrap">メモ</th>
-                <th className="py-2.5 px-3 text-right whitespace-nowrap">操作</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200">
-              {filtered.map((app) => (
-                <tr key={app.id} className="hover:bg-slate-50/80 transition-colors">
-                  <td className="py-2.5 px-3.5 min-w-[200px]">
+        <div className="space-y-2">
+          {isFiltered && workspace.applications.length > 1 && (
+            <p className="text-xs text-slate-500">
+              検索・ステータス絞り込みを解除すると、行のドラッグまたは上下ボタンで並び替えができます。
+            </p>
+          )}
+          <div className="border border-slate-200 rounded-lg overflow-x-auto">
+            <table className="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500">
+                  {workspace.applications.length > 1 && (
+                    <th className="py-2.5 pl-2.5 pr-1 whitespace-nowrap">順序</th>
+                  )}
+                  <th className="py-2.5 px-3.5 whitespace-nowrap">企業 / ポジション</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">経路</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">ステータス</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">優先</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">応募日</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">次回期限</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap">メモ</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">操作</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {filtered.map((app, idx) => (
+                  <tr
+                    key={app.id}
+                    {...appDrag.getDragProps(app.id, !isFiltered && workspace.applications.length > 1)}
+                    className={`hover:bg-slate-50/80 transition-colors ${
+                      appDrag.dragOverId === app.id ? 'bg-blue-50/70 ring-1 ring-inset ring-blue-300' : ''
+                    } ${appDrag.draggingId === app.id ? 'opacity-50' : ''}`}
+                  >
+                    {workspace.applications.length > 1 && (
+                      <td className="py-2.5 pl-2 pr-1 whitespace-nowrap">
+                        <ReorderControls
+                          index={idx}
+                          total={filtered.length}
+                          disabled={isFiltered}
+                          showGrip={!isFiltered}
+                          compact
+                          onMoveUp={() => handleReorderApps(moveItem(workspace.applications, idx, idx - 1))}
+                          onMoveDown={() => handleReorderApps(moveItem(workspace.applications, idx, idx + 1))}
+                        />
+                      </td>
+                    )}
+                    <td className="py-2.5 px-3.5 min-w-[200px]">
                     <div className="font-medium text-slate-900 flex items-center gap-1.5">
                       <span>{app.company}</span>
                       {app.url && isSafeHttpUrl(app.url) && (
@@ -558,8 +607,9 @@ export function Step7Tracker({ workspace, onSync, onError }: PhaseProps) {
                   </td>
                 </tr>
               ))}
-            </tbody>
-          </table>
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </div>
@@ -704,6 +754,22 @@ export function Step8Networking({ workspace, onSync, onError }: PhaseProps) {
     }
   };
 
+  const handleReorderContacts = async (nextContacts: NetworkContact[]) => {
+    try {
+      const res = await reorderEntitiesApi(
+        'contacts',
+        nextContacts.map((c) => c.id)
+      );
+      onSync(res);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : '並び替えの保存に失敗しました。');
+    }
+  };
+
+  const contactDrag = useDragReorder((draggedId, targetId) => {
+    handleReorderContacts(moveItemById(workspace.contacts, draggedId, targetId));
+  });
+
   const handleGenerateOutreach = async () => {
     setAiLoading(true);
     try {
@@ -829,12 +895,17 @@ export function Step8Networking({ workspace, onSync, onError }: PhaseProps) {
 
         {workspace.contacts.length > 0 && (
           <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg">
-            {workspace.contacts.map((c) => {
+            {workspace.contacts.map((c, idx) => {
               const isEditing = editingContactId === c.id;
               return (
                 <div
                   key={c.id}
-                  className={`p-3.5 ${selectedContactId === c.id && !isEditing ? 'bg-blue-50/60' : ''}`}
+                  {...contactDrag.getDragProps(c.id, !isEditing && workspace.contacts.length > 1)}
+                  className={`p-3.5 transition-colors ${
+                    selectedContactId === c.id && !isEditing ? 'bg-blue-50/60' : ''
+                  } ${contactDrag.dragOverId === c.id ? 'bg-blue-50/80 ring-1 ring-inset ring-blue-300' : ''} ${
+                    contactDrag.draggingId === c.id ? 'opacity-50' : ''
+                  }`}
                 >
                   {isEditing ? (
                     <div className="space-y-3">
@@ -965,6 +1036,13 @@ export function Step8Networking({ workspace, onSync, onError }: PhaseProps) {
                         )}
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
+                        <ReorderControls
+                          index={idx}
+                          total={workspace.contacts.length}
+                          onMoveUp={() => handleReorderContacts(moveItem(workspace.contacts, idx, idx - 1))}
+                          onMoveDown={() => handleReorderContacts(moveItem(workspace.contacts, idx, idx + 1))}
+                          compact
+                        />
                         <select
                           value={c.status}
                           onChange={(e) => handleUpdateContactStatus(c, e.target.value)}
@@ -1312,6 +1390,14 @@ export function Step9StrategicApproach({ workspace, onSync, onError }: PhaseProp
                         placeholder="頻度（例：週2回）"
                         className="w-36 px-2.5 py-1.5 text-sm border border-slate-300 rounded-md"
                       />
+                      <ReorderControls
+                        index={idx}
+                        total={channelsDraft.length}
+                        onMoveUp={() => setChannelsDraft(moveItem(channelsDraft, idx, idx - 1))}
+                        onMoveDown={() => setChannelsDraft(moveItem(channelsDraft, idx, idx + 1))}
+                        showGrip={false}
+                        compact
+                      />
                       <button
                         type="button"
                         onClick={() => setChannelsDraft(channelsDraft.filter((_, i) => i !== idx))}
@@ -1480,6 +1566,14 @@ export function Step9StrategicApproach({ workspace, onSync, onError }: PhaseProp
                           }
                           placeholder="アクション項目を入力"
                           className="flex-1 px-2.5 py-1.5 text-sm border border-slate-300 rounded-md"
+                        />
+                        <ReorderControls
+                          index={idx}
+                          total={actionsDraft.length}
+                          onMoveUp={() => setActionsDraft(moveItem(actionsDraft, idx, idx - 1))}
+                          onMoveDown={() => setActionsDraft(moveItem(actionsDraft, idx, idx + 1))}
+                          showGrip={false}
+                          compact
                         />
                         <button
                           type="button"
