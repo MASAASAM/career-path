@@ -5,6 +5,7 @@ import {
   Check,
   Copy,
   Loader2,
+  Pencil,
   Plus,
   Sparkles,
   Trash2,
@@ -38,6 +39,15 @@ export function Step1Skills({ workspace, onSync, onError }: PhaseProps) {
   const [skillFuture, setSkillFuture] = useState('');
   const [skillPhrasing, setSkillPhrasing] = useState('');
 
+  // Inline editing state for registered Experiences & Skills
+  const [editingExpId, setEditingExpId] = useState<string | null>(null);
+  const [editExp, setEditExp] = useState<ExperienceItem | null>(null);
+  const [updatingExp, setUpdatingExp] = useState(false);
+
+  const [editingSkillId, setEditingSkillId] = useState<string | null>(null);
+  const [editSkill, setEditSkill] = useState<TransferableSkill | null>(null);
+  const [updatingSkill, setUpdatingSkill] = useState(false);
+
   const handleAddExperience = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
@@ -60,12 +70,40 @@ export function Step1Skills({ workspace, onSync, onError }: PhaseProps) {
     }
   };
 
+  const startEditExperience = (exp: ExperienceItem) => {
+    setEditingExpId(exp.id);
+    setEditExp({ ...exp });
+  };
+
+  const handleUpdateExperience = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editExp || !editExp.title.trim()) return;
+    setUpdatingExp(true);
+    try {
+      const res = await apiRequest<WorkspaceResponse>('/api/experiences', {
+        method: 'POST',
+        body: JSON.stringify(editExp),
+      });
+      onSync(res);
+      setEditingExpId(null);
+      setEditExp(null);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : '経験の更新に失敗しました。');
+    } finally {
+      setUpdatingExp(false);
+    }
+  };
+
   const handleDeleteExperience = async (id: string) => {
     try {
       const res = await apiRequest<WorkspaceResponse>(`/api/experiences/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
       onSync(res);
+      if (editingExpId === id) {
+        setEditingExpId(null);
+        setEditExp(null);
+      }
     } catch (err) {
       onError(err instanceof Error ? err.message : '削除に失敗しました。');
     }
@@ -111,12 +149,40 @@ export function Step1Skills({ workspace, onSync, onError }: PhaseProps) {
     }
   };
 
+  const startEditSkill = (skill: TransferableSkill) => {
+    setEditingSkillId(skill.id);
+    setEditSkill({ ...skill });
+  };
+
+  const handleUpdateSkill = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editSkill || !editSkill.name.trim()) return;
+    setUpdatingSkill(true);
+    try {
+      const res = await apiRequest<WorkspaceResponse>('/api/skills', {
+        method: 'POST',
+        body: JSON.stringify(editSkill),
+      });
+      onSync(res);
+      setEditingSkillId(null);
+      setEditSkill(null);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'スキルの更新に失敗しました。');
+    } finally {
+      setUpdatingSkill(false);
+    }
+  };
+
   const handleDeleteSkill = async (id: string) => {
     try {
       const res = await apiRequest<WorkspaceResponse>(`/api/skills/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
       onSync(res);
+      if (editingSkillId === id) {
+        setEditingSkillId(null);
+        setEditSkill(null);
+      }
     } catch (err) {
       onError(err instanceof Error ? err.message : 'スキルの削除に失敗しました。');
     }
@@ -205,33 +271,121 @@ export function Step1Skills({ workspace, onSync, onError }: PhaseProps) {
           </div>
         ) : (
           <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg">
-            {workspace.experiences.map((exp: ExperienceItem) => (
-              <div key={exp.id} className="p-4 flex items-start justify-between gap-4">
-                <div className="space-y-1.5 min-w-0">
-                  <div className="text-sm font-semibold text-slate-900">{exp.title}</div>
-                  <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2">
-                    <span>{exp.organization || '組織名未設定'}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums">{exp.period || '期間未設定'}</span>
-                  </div>
-                  {exp.description && <p className="text-sm text-slate-700 leading-relaxed">{exp.description}</p>}
-                  {exp.achievements && (
-                    <p className="text-sm text-slate-900 leading-relaxed">
-                      <span className="font-medium text-slate-500 mr-1.5">成果:</span>
-                      {exp.achievements}
-                    </p>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleDeleteExperience(exp.id)}
-                  className="p-2 text-slate-400 hover:text-red-600 rounded-md transition-colors shrink-0"
-                  aria-label="経験を削除"
+            {workspace.experiences.map((exp: ExperienceItem) =>
+              editingExpId === exp.id && editExp ? (
+                <form
+                  key={exp.id}
+                  onSubmit={handleUpdateExperience}
+                  className="p-4 bg-slate-50 grid grid-cols-1 md:grid-cols-2 gap-3"
                 >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            ))}
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">職種・役割 *</label>
+                    <input
+                      type="text"
+                      required
+                      value={editExp.title}
+                      onChange={(e) => setEditExp({ ...editExp, title: e.target.value })}
+                      className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">組織・企業名</label>
+                      <input
+                        type="text"
+                        value={editExp.organization}
+                        onChange={(e) => setEditExp({ ...editExp, organization: e.target.value })}
+                        className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">期間</label>
+                      <input
+                        type="text"
+                        value={editExp.period}
+                        onChange={(e) => setEditExp({ ...editExp, period: e.target.value })}
+                        className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">担当業務・背景</label>
+                    <textarea
+                      rows={3}
+                      value={editExp.description}
+                      onChange={(e) => setEditExp({ ...editExp, description: e.target.value })}
+                      className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">具体的な成果・工夫した点</label>
+                    <textarea
+                      rows={3}
+                      value={editExp.achievements}
+                      onChange={(e) => setEditExp({ ...editExp, achievements: e.target.value })}
+                      className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                  <div className="md:col-span-2 flex justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingExpId(null);
+                        setEditExp(null);
+                      }}
+                      className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-md whitespace-nowrap"
+                    >
+                      キャンセル
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={updatingExp || !editExp.title.trim()}
+                      className="px-4 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {updatingExp ? '保存中...' : '変更を保存'}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <div key={exp.id} className="p-4 flex items-start justify-between gap-4">
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="text-sm font-semibold text-slate-900">{exp.title}</div>
+                    <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2">
+                      <span>{exp.organization || '組織名未設定'}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums">{exp.period || '期間未設定'}</span>
+                    </div>
+                    {exp.description && (
+                      <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">{exp.description}</p>
+                    )}
+                    {exp.achievements && (
+                      <p className="text-sm text-slate-900 leading-relaxed whitespace-pre-line">
+                        <span className="font-medium text-slate-500 mr-1.5">成果:</span>
+                        {exp.achievements}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => startEditExperience(exp)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-md transition-colors whitespace-nowrap"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      編集
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteExperience(exp.id)}
+                      className="p-2 text-slate-400 hover:text-red-600 rounded-md transition-colors shrink-0"
+                      aria-label="経験を削除"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              )
+            )}
           </div>
         )}
       </section>
@@ -339,37 +493,129 @@ export function Step1Skills({ workspace, onSync, onError }: PhaseProps) {
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {workspace.skills.map((skill: TransferableSkill) => (
-              <article key={skill.id} className="p-5 bg-white border border-slate-200 rounded-lg space-y-2.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-xs text-slate-500">{skill.category}</div>
-                    <h3 className="text-sm font-semibold text-slate-900 mt-0.5">{skill.name}</h3>
+            {workspace.skills.map((skill: TransferableSkill) =>
+              editingSkillId === skill.id && editSkill ? (
+                <form
+                  key={skill.id}
+                  onSubmit={handleUpdateSkill}
+                  className="p-5 bg-slate-50 border border-blue-300 rounded-lg space-y-3"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">スキル名 *</label>
+                      <input
+                        type="text"
+                        required
+                        value={editSkill.name}
+                        onChange={(e) => setEditSkill({ ...editSkill, name: e.target.value })}
+                        className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">カテゴリ</label>
+                      <input
+                        type="text"
+                        value={editSkill.category}
+                        onChange={(e) => setEditSkill({ ...editSkill, category: e.target.value })}
+                        className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                      />
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteSkill(skill.id)}
-                    className="p-1.5 text-slate-400 hover:text-red-600 rounded-md shrink-0"
-                    aria-label="スキルを削除"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-                <p className="text-sm text-slate-900 bg-slate-50 px-3 py-2 rounded-md leading-relaxed">
-                  {skill.phrasing}
-                </p>
-                <div className="space-y-1 text-xs text-slate-600 leading-relaxed pt-1">
                   <div>
-                    <span className="font-medium text-slate-800">根拠：</span>
-                    {skill.evidence}
+                    <label className="block text-xs font-medium text-slate-700 mb-1">履歴書・面接用の明確な表現</label>
+                    <textarea
+                      rows={2}
+                      value={editSkill.phrasing}
+                      onChange={(e) => setEditSkill({ ...editSkill, phrasing: e.target.value })}
+                      className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                    />
                   </div>
                   <div>
-                    <span className="font-medium text-slate-800">将来の応用：</span>
-                    {skill.futureApplication}
+                    <label className="block text-xs font-medium text-slate-700 mb-1">根拠</label>
+                    <textarea
+                      rows={2}
+                      value={editSkill.evidence}
+                      onChange={(e) => setEditSkill({ ...editSkill, evidence: e.target.value })}
+                      className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                    />
                   </div>
-                </div>
-              </article>
-            ))}
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">将来の応用</label>
+                    <textarea
+                      rows={2}
+                      value={editSkill.futureApplication}
+                      onChange={(e) => setEditSkill({ ...editSkill, futureApplication: e.target.value })}
+                      className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingSkillId(null);
+                        setEditSkill(null);
+                      }}
+                      className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-md whitespace-nowrap"
+                    >
+                      キャンセル
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={updatingSkill || !editSkill.name.trim()}
+                      className="px-4 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {updatingSkill ? '保存中...' : '変更を保存'}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <article key={skill.id} className="p-5 bg-white border border-slate-200 rounded-lg space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="text-xs text-slate-500">{skill.category}</div>
+                      <h3 className="text-sm font-semibold text-slate-900 mt-0.5">{skill.name}</h3>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => startEditSkill(skill)}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-md whitespace-nowrap"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        編集
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSkill(skill.id)}
+                        className="p-1.5 text-slate-400 hover:text-red-600 rounded-md shrink-0"
+                        aria-label="スキルを削除"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                  {skill.phrasing && (
+                    <p className="text-sm text-slate-900 bg-slate-50 px-3 py-2 rounded-md leading-relaxed">
+                      {skill.phrasing}
+                    </p>
+                  )}
+                  <div className="space-y-1 text-xs text-slate-600 leading-relaxed pt-1">
+                    {skill.evidence && (
+                      <div>
+                        <span className="font-medium text-slate-800">根拠：</span>
+                        {skill.evidence}
+                      </div>
+                    )}
+                    {skill.futureApplication && (
+                      <div>
+                        <span className="font-medium text-slate-800">将来の応用：</span>
+                        {skill.futureApplication}
+                      </div>
+                    )}
+                  </div>
+                </article>
+              )
+            )}
           </div>
         )}
       </section>
@@ -566,16 +812,49 @@ export function Step2Identity({ workspace, onSync, onError }: PhaseProps) {
           />
         </div>
 
-        {form.valueProps.length > 0 && (
-          <div className="space-y-2">
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-slate-900">独自の価値提案（3つの柱）</h3>
-            <ul className="space-y-1.5 pl-5 list-disc text-sm text-slate-700">
-              {form.valueProps.map((vp, idx) => (
-                <li key={idx}>{vp}</li>
-              ))}
-            </ul>
+            <button
+              type="button"
+              onClick={() => setForm({ ...form, valueProps: [...form.valueProps, ''] })}
+              className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              柱を追加
+            </button>
           </div>
-        )}
+          {form.valueProps.length === 0 ? (
+            <p className="text-xs text-slate-500">AI生成または「柱を追加」から独自の価値提案を登録・編集できます。</p>
+          ) : (
+            <div className="space-y-2">
+              {form.valueProps.map((vp, idx) => (
+                <div key={idx} className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={vp}
+                    onChange={(e) => {
+                      const next = form.valueProps.map((item, i) => (i === idx ? e.target.value : item));
+                      setForm({ ...form, valueProps: next });
+                    }}
+                    placeholder={`価値提案 ${idx + 1}`}
+                    className="flex-1 px-3 py-2 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setForm({ ...form, valueProps: form.valueProps.filter((_, i) => i !== idx) })
+                    }
+                    className="p-2 text-slate-400 hover:text-red-600 rounded-md shrink-0"
+                    aria-label="削除"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
 
         {form.alternatives.length > 0 && (
           <div className="space-y-3">
@@ -611,10 +890,36 @@ export function Step2Identity({ workspace, onSync, onError }: PhaseProps) {
 export function Step3CareerDreamer({ workspace, onSync, onError }: PhaseProps) {
   const [prefs, setPrefs] = useState(workspace.careerExplorerPrefs);
   const [aiLoading, setAiLoading] = useState(false);
+  const [savingPrefs, setSavingPrefs] = useState(false);
+  const [editingPathId, setEditingPathId] = useState<string | null>(null);
+  const [editPath, setEditPath] = useState<{
+    id: string;
+    title: string;
+    industry: string;
+    fitReason: string;
+    leveragedSkillsText: string;
+    skillGapsText: string;
+    transitionPlan: string;
+    bookmarked: boolean;
+    createdAt: string;
+  } | null>(null);
+  const [updatingPath, setUpdatingPath] = useState(false);
 
   useEffect(() => {
     setPrefs(workspace.careerExplorerPrefs);
   }, [workspace.careerExplorerPrefs]);
+
+  const handleSavePrefs = async () => {
+    setSavingPrefs(true);
+    try {
+      const res = await saveKvSection('careerExplorerPrefs', prefs);
+      onSync(res);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : '条件の保存に失敗しました。');
+    } finally {
+      setSavingPrefs(false);
+    }
+  };
 
   const handleExplore = async () => {
     setAiLoading(true);
@@ -628,6 +933,55 @@ export function Step3CareerDreamer({ workspace, onSync, onError }: PhaseProps) {
       onError(err instanceof Error ? err.message : 'キャリア探索の実行に失敗しました。');
     } finally {
       setAiLoading(false);
+    }
+  };
+
+  const startEditPath = (item: CareerPathItem) => {
+    setEditingPathId(item.id);
+    setEditPath({
+      id: item.id,
+      title: item.title,
+      industry: item.industry,
+      fitReason: item.fitReason,
+      leveragedSkillsText: item.leveragedSkills.join(' / '),
+      skillGapsText: item.skillGaps.join(' / '),
+      transitionPlan: item.transitionPlan,
+      bookmarked: item.bookmarked,
+      createdAt: item.createdAt,
+    });
+  };
+
+  const handleUpdatePath = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editPath || !editPath.title.trim()) return;
+    setUpdatingPath(true);
+    try {
+      const splitList = (raw: string) =>
+        raw
+          .split(/[/／、,\n]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+      const res = await apiRequest<WorkspaceResponse>('/api/career-paths', {
+        method: 'POST',
+        body: JSON.stringify({
+          id: editPath.id,
+          title: editPath.title,
+          industry: editPath.industry,
+          fitReason: editPath.fitReason,
+          leveragedSkills: splitList(editPath.leveragedSkillsText),
+          skillGaps: splitList(editPath.skillGapsText),
+          transitionPlan: editPath.transitionPlan,
+          bookmarked: editPath.bookmarked,
+          createdAt: editPath.createdAt,
+        }),
+      });
+      onSync(res);
+      setEditingPathId(null);
+      setEditPath(null);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'キャリア候補の更新に失敗しました。');
+    } finally {
+      setUpdatingPath(false);
     }
   };
 
@@ -649,6 +1003,10 @@ export function Step3CareerDreamer({ workspace, onSync, onError }: PhaseProps) {
         method: 'DELETE',
       });
       onSync(res);
+      if (editingPathId === id) {
+        setEditingPathId(null);
+        setEditPath(null);
+      }
     } catch (err) {
       onError(err instanceof Error ? err.message : '削除に失敗しました。');
     }
@@ -691,15 +1049,25 @@ export function Step3CareerDreamer({ workspace, onSync, onError }: PhaseProps) {
           <div className="text-xs text-slate-500">
             ブックマークしたキャリア候補は、ステップ4「求職プラン」およびステップ9「戦略的アプローチ」に自動連携されます。
           </div>
-          <button
-            type="button"
-            disabled={aiLoading}
-            onClick={handleExplore}
-            className="inline-flex items-center gap-2 px-5 py-2 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md transition-colors disabled:opacity-50 whitespace-nowrap"
-          >
-            {aiLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-            AIで新たなキャリア可能性を探索
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={savingPrefs}
+              onClick={handleSavePrefs}
+              className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap"
+            >
+              条件を保存
+            </button>
+            <button
+              type="button"
+              disabled={aiLoading}
+              onClick={handleExplore}
+              className="inline-flex items-center gap-2 px-5 py-2 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md transition-colors disabled:opacity-50 whitespace-nowrap"
+            >
+              {aiLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+              AIで新たなキャリア可能性を探索
+            </button>
+          </div>
         </div>
       </section>
 
@@ -709,64 +1077,157 @@ export function Step3CareerDreamer({ workspace, onSync, onError }: PhaseProps) {
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          {workspace.careerPaths.map((path) => (
-            <article key={path.id} className="p-5 border border-slate-200 rounded-lg bg-white space-y-3">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="text-xs text-slate-500 flex items-center gap-2">
-                    <span>{path.industry}</span>
-                    {path.bookmarked && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-medium text-blue-700">ターゲット候補に保存済</span>
-                      </>
-                    )}
+          {workspace.careerPaths.map((path) =>
+            editingPathId === path.id && editPath ? (
+              <form
+                key={path.id}
+                onSubmit={handleUpdatePath}
+                className="p-5 border border-blue-300 rounded-lg bg-slate-50 space-y-3"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">キャリアタイトル *</label>
+                    <input
+                      type="text"
+                      required
+                      value={editPath.title}
+                      onChange={(e) => setEditPath({ ...editPath, title: e.target.value })}
+                      className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                    />
                   </div>
-                  <h3 className="text-base font-semibold text-slate-900 mt-0.5">{path.title}</h3>
-                </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => handleToggleBookmark(path)}
-                    className={`p-2 rounded-md transition-colors ${
-                      path.bookmarked
-                        ? 'text-blue-700 bg-blue-50 hover:bg-blue-100'
-                        : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100'
-                    }`}
-                    aria-label="ターゲット候補に登録"
-                  >
-                    {path.bookmarked ? <BookmarkCheck className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDeletePath(path.id)}
-                    className="p-2 text-slate-400 hover:text-red-600 rounded-md"
-                    aria-label="削除"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              <p className="text-sm text-slate-700 leading-relaxed">{path.fitReason}</p>
-
-              <div className="space-y-1.5 text-xs text-slate-600 pt-1 border-t border-slate-100">
-                <div>
-                  <span className="font-semibold text-slate-800">活かせるスキル：</span>
-                  {path.leveragedSkills.join(' / ')}
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">業界・領域</label>
+                    <input
+                      type="text"
+                      value={editPath.industry}
+                      onChange={(e) => setEditPath({ ...editPath, industry: e.target.value })}
+                      className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                    />
+                  </div>
                 </div>
                 <div>
-                  <span className="font-semibold text-slate-800">補強ポイント：</span>
-                  {path.skillGaps.join(' / ')}
+                  <label className="block text-xs font-medium text-slate-700 mb-1">適合理由</label>
+                  <textarea
+                    rows={3}
+                    value={editPath.fitReason}
+                    onChange={(e) => setEditPath({ ...editPath, fitReason: e.target.value })}
+                    className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                  />
                 </div>
-              </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">活かせるスキル（/ または改行区切り）</label>
+                  <input
+                    type="text"
+                    value={editPath.leveragedSkillsText}
+                    onChange={(e) => setEditPath({ ...editPath, leveragedSkillsText: e.target.value })}
+                    className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">補強ポイント（/ または改行区切り）</label>
+                  <input
+                    type="text"
+                    value={editPath.skillGapsText}
+                    onChange={(e) => setEditPath({ ...editPath, skillGapsText: e.target.value })}
+                    className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">90日キャリア転換戦略</label>
+                  <textarea
+                    rows={4}
+                    value={editPath.transitionPlan}
+                    onChange={(e) => setEditPath({ ...editPath, transitionPlan: e.target.value })}
+                    className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
+                  />
+                </div>
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingPathId(null);
+                      setEditPath(null);
+                    }}
+                    className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-md whitespace-nowrap"
+                  >
+                    キャンセル
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={updatingPath || !editPath.title.trim()}
+                    className="px-4 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {updatingPath ? '保存中...' : '変更を保存'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <article key={path.id} className="p-5 border border-slate-200 rounded-lg bg-white space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="text-xs text-slate-500 flex items-center gap-2">
+                      <span>{path.industry}</span>
+                      {path.bookmarked && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-medium text-blue-700">ターゲット候補に保存済</span>
+                        </>
+                      )}
+                    </div>
+                    <h3 className="text-base font-semibold text-slate-900 mt-0.5">{path.title}</h3>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => startEditPath(path)}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-md whitespace-nowrap"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      編集
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleBookmark(path)}
+                      className={`p-2 rounded-md transition-colors ${
+                        path.bookmarked
+                          ? 'text-blue-700 bg-blue-50 hover:bg-blue-100'
+                          : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100'
+                      }`}
+                      aria-label="ターゲット候補に登録"
+                    >
+                      {path.bookmarked ? <BookmarkCheck className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeletePath(path.id)}
+                      className="p-2 text-slate-400 hover:text-red-600 rounded-md"
+                      aria-label="削除"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
 
-              <div className="pt-2 border-t border-slate-100">
-                <div className="text-xs font-semibold text-slate-900 mb-1">90日キャリア転換戦略</div>
-                <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line">{path.transitionPlan}</p>
-              </div>
-            </article>
-          ))}
+                <p className="text-sm text-slate-700 leading-relaxed">{path.fitReason}</p>
+
+                <div className="space-y-1.5 text-xs text-slate-600 pt-1 border-t border-slate-100">
+                  <div>
+                    <span className="font-semibold text-slate-800">活かせるスキル：</span>
+                    {path.leveragedSkills.join(' / ')}
+                  </div>
+                  <div>
+                    <span className="font-semibold text-slate-800">補強ポイント：</span>
+                    {path.skillGaps.join(' / ')}
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-slate-100">
+                  <div className="text-xs font-semibold text-slate-900 mb-1">90日キャリア転換戦略</div>
+                  <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line">{path.transitionPlan}</p>
+                </div>
+              </article>
+            )
+          )}
         </div>
       )}
     </div>

@@ -9,6 +9,7 @@ import {
   MessageSquare,
   Mic,
   MicOff,
+  Pencil,
   PhoneOff,
   Plus,
   RefreshCw,
@@ -17,11 +18,13 @@ import {
   Square,
   Trash2,
   Volume2,
+  X,
 } from 'lucide-react';
 import { apiRequest, saveKvSection, type WorkspaceResponse } from '../../lib/api.ts';
 import type {
   CompanyNotebook,
   CustomInterviewerPersona,
+  MockSession,
   MockTurn,
   StarStory,
   WorkspaceData,
@@ -110,6 +113,12 @@ export function Step10InterviewPrep({ workspace, onSync, onError }: PhaseProps) 
   const [prep, setPrep] = useState(workspace.interviewPrep);
   const [aiLoading, setAiLoading] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState(false);
+
+  const [editingChecklist, setEditingChecklist] = useState(false);
+  const [checklistDraft, setChecklistDraft] = useState<Array<{ id: string; item: string; done: boolean }>>([]);
+  const [editingTips, setEditingTips] = useState(false);
+  const [tipsDraft, setTipsDraft] = useState('');
 
   useEffect(() => {
     setPrep(workspace.interviewPrep);
@@ -133,11 +142,15 @@ export function Step10InterviewPrep({ workspace, onSync, onError }: PhaseProps) 
     }
   };
 
-  const persistPrep = async (next: typeof prep) => {
+  const persistPrep = async (next: typeof prep, showNotice = false) => {
     setPrep(next);
     try {
       const res = await saveKvSection('interviewPrep', next);
       onSync(res);
+      if (showNotice) {
+        setSavedNotice(true);
+        setTimeout(() => setSavedNotice(false), 1800);
+      }
     } catch (err) {
       onError(err instanceof Error ? err.message : '保存に失敗しました。');
     }
@@ -179,10 +192,11 @@ export function Step10InterviewPrep({ workspace, onSync, onError }: PhaseProps) 
         <div className="md:col-span-2 flex justify-end gap-3">
           <button
             type="button"
-            onClick={() => persistPrep(prep)}
-            className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+            onClick={() => persistPrep(prep, true)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md whitespace-nowrap"
           >
-            編集を保存
+            {savedNotice && <Check className="w-4 h-4 text-emerald-600" />}
+            {savedNotice ? '保存しました' : '編集を保存'}
           </button>
           <button
             type="button"
@@ -198,9 +212,86 @@ export function Step10InterviewPrep({ workspace, onSync, onError }: PhaseProps) 
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="p-4 border border-slate-200 rounded-lg space-y-2.5">
-          <h3 className="text-sm font-semibold text-slate-900">形式別の事前準備チェックリスト</h3>
-          {prep.formatChecklist.length === 0 ? (
-            <p className="text-xs text-slate-500">AI生成を実行すると面接形式に合わせた準備リストが表示されます。</p>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-slate-900">形式別の事前準備チェックリスト</h3>
+            {!editingChecklist && (
+              <button
+                type="button"
+                onClick={() => {
+                  setChecklistDraft(prep.formatChecklist.map((c) => ({ ...c })));
+                  setEditingChecklist(true);
+                }}
+                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-md whitespace-nowrap"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                編集
+              </button>
+            )}
+          </div>
+          {editingChecklist ? (
+            <div className="space-y-2.5">
+              <div className="space-y-2">
+                {checklistDraft.map((row, idx) => (
+                  <div key={row.id} className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={row.item}
+                      onChange={(e) =>
+                        setChecklistDraft(
+                          checklistDraft.map((r, i) => (i === idx ? { ...r, item: e.target.value } : r))
+                        )
+                      }
+                      placeholder="準備項目を入力"
+                      className="flex-1 px-2.5 py-1.5 text-sm border border-slate-300 rounded-md"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setChecklistDraft(checklistDraft.filter((_, i) => i !== idx))}
+                      className="p-1.5 text-slate-400 hover:text-red-600 rounded-md shrink-0"
+                      aria-label="項目削除"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setChecklistDraft([...checklistDraft, { id: `ip-${Date.now()}`, item: '', done: false }])
+                  }
+                  className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  項目を追加
+                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingChecklist(false)}
+                    className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+                  >
+                    キャンセル
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const cleaned = checklistDraft
+                        .map((r) => ({ ...r, item: r.item.trim() }))
+                        .filter((r) => r.item.length > 0);
+                      await persistPrep({ ...prep, formatChecklist: cleaned });
+                      setEditingChecklist(false);
+                    }}
+                    className="px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md"
+                  >
+                    変更を保存
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : prep.formatChecklist.length === 0 ? (
+            <p className="text-xs text-slate-500">AI生成を実行するか「編集」から準備項目を追加できます。</p>
           ) : (
             <div className="space-y-2">
               {prep.formatChecklist.map((c) => (
@@ -230,9 +321,57 @@ export function Step10InterviewPrep({ workspace, onSync, onError }: PhaseProps) 
         </div>
 
         <div className="p-4 border border-slate-200 rounded-lg space-y-2.5">
-          <h3 className="text-sm font-semibold text-slate-900">強い第一印象を与える実践ポイント</h3>
-          {prep.firstImpressionTips.length === 0 ? (
-            <p className="text-xs text-slate-500">開始3分の印象設計ポイントがここに表示されます。</p>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-slate-900">強い第一印象を与える実践ポイント</h3>
+            {!editingTips && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTipsDraft(prep.firstImpressionTips.join('\n'));
+                  setEditingTips(true);
+                }}
+                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-md whitespace-nowrap"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                編集
+              </button>
+            )}
+          </div>
+          {editingTips ? (
+            <div className="space-y-2.5">
+              <textarea
+                rows={5}
+                value={tipsDraft}
+                onChange={(e) => setTipsDraft(e.target.value)}
+                placeholder="1行に1ポイントずつ入力"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md leading-relaxed"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingTips(false)}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+                >
+                  キャンセル
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const cleaned = tipsDraft
+                      .split('\n')
+                      .map((t) => t.trim())
+                      .filter(Boolean);
+                    await persistPrep({ ...prep, firstImpressionTips: cleaned });
+                    setEditingTips(false);
+                  }}
+                  className="px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md"
+                >
+                  変更を保存
+                </button>
+              </div>
+            </div>
+          ) : prep.firstImpressionTips.length === 0 ? (
+            <p className="text-xs text-slate-500">開始3分の印象設計ポイントがここに表示されます。「編集」から手動追加も可能です。</p>
           ) : (
             <ul className="pl-4 list-disc space-y-2 text-sm text-slate-700">
               {prep.firstImpressionTips.map((tip, i) => (
@@ -325,6 +464,8 @@ export function Step11StarAndResearch({ workspace, onSync, onError }: PhaseProps
   const [editingStarId, setEditingStarId] = useState<string | null>(null);
   const [starAiLoading, setStarAiLoading] = useState(false);
 
+  const starFormRef = useRef<HTMLFormElement>(null);
+
   // Company Research Notebook state
   const [company, setCompany] = useState('');
   const [role, setRole] = useState('');
@@ -333,9 +474,56 @@ export function Step11StarAndResearch({ workspace, onSync, onError }: PhaseProps
   const [activeNotebookId, setActiveNotebookId] = useState<string | null>(
     workspace.companyNotebooks[0]?.id ?? null
   );
+  const [editingNotebook, setEditingNotebook] = useState(false);
+  const [notebookDraft, setNotebookDraft] = useState({
+    company: '',
+    role: '',
+    userNotes: '',
+    researchMarkdown: '',
+    reverseQuestions: '',
+  });
+
+  useEffect(() => {
+    setEditingNotebook(false);
+  }, [activeNotebookId]);
 
   const activeNotebook: CompanyNotebook | null =
     workspace.companyNotebooks.find((n) => n.id === activeNotebookId) ?? workspace.companyNotebooks[0] ?? null;
+
+  const openEditNotebook = (nb: CompanyNotebook) => {
+    setNotebookDraft({
+      company: nb.company,
+      role: nb.role,
+      userNotes: nb.userNotes,
+      researchMarkdown: nb.researchMarkdown,
+      reverseQuestions: nb.reverseQuestions.join('\n'),
+    });
+    setEditingNotebook(true);
+  };
+
+  const handleSaveNotebookEdit = async (nb: CompanyNotebook) => {
+    if (!notebookDraft.company.trim()) return;
+    try {
+      const res = await apiRequest<WorkspaceResponse>('/api/company-notebooks', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...nb,
+          company: notebookDraft.company.trim(),
+          role: notebookDraft.role.trim(),
+          userNotes: notebookDraft.userNotes.trim(),
+          researchMarkdown: notebookDraft.researchMarkdown,
+          reverseQuestions: notebookDraft.reverseQuestions
+            .split('\n')
+            .map((q) => q.trim())
+            .filter(Boolean),
+        }),
+      });
+      onSync(res);
+      setEditingNotebook(false);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : '企業調査ノートの更新に失敗しました。');
+    }
+  };
 
   const handleStarPolish = async () => {
     if (!question.trim()) return;
@@ -398,6 +586,18 @@ export function Step11StarAndResearch({ workspace, onSync, onError }: PhaseProps
     }
   };
 
+  const resetStarForm = () => {
+    setEditingStarId(null);
+    setQuestion('');
+    setSituation('');
+    setTask('');
+    setAction('');
+    setResult('');
+    setPolishedAnswer('');
+    setFollowUpQuestions([]);
+    setTags('');
+  };
+
   const loadStarForEdit = (s: StarStory) => {
     setEditingStarId(s.id);
     setQuestion(s.question);
@@ -408,6 +608,7 @@ export function Step11StarAndResearch({ workspace, onSync, onError }: PhaseProps
     setPolishedAnswer(s.polishedAnswer);
     setFollowUpQuestions(s.followUpQuestions);
     setTags(s.tags);
+    starFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const handleDeleteStar = async (id: string) => {
@@ -476,7 +677,7 @@ export function Step11StarAndResearch({ workspace, onSync, onError }: PhaseProps
 
       {activeTab === 'star' ? (
         <div className="space-y-8">
-          <form onSubmit={handleSaveStar} className="space-y-4">
+          <form ref={starFormRef} onSubmit={handleSaveStar} className="space-y-4">
             <div className="space-y-2">
               <label className="block text-xs font-medium text-slate-700">想定面接質問 *</label>
               <input
@@ -552,7 +753,16 @@ export function Step11StarAndResearch({ workspace, onSync, onError }: PhaseProps
                 placeholder="タグ（例：リーダーシップ, 業務改善）"
                 className="w-64 px-3 py-2 text-sm border border-slate-300 rounded-md"
               />
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {editingStarId && (
+                  <button
+                    type="button"
+                    onClick={resetStarForm}
+                    className="px-3.5 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md whitespace-nowrap"
+                  >
+                    編集をキャンセル
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={starAiLoading || !question.trim()}
@@ -568,30 +778,40 @@ export function Step11StarAndResearch({ workspace, onSync, onError }: PhaseProps
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-md whitespace-nowrap"
                 >
                   <Plus className="w-4 h-4" />
-                  {editingStarId ? '更新保存' : 'ライブラリへ保存'}
+                  {editingStarId ? '変更を保存' : 'ライブラリへ保存'}
                 </button>
               </div>
             </div>
 
-            {polishedAnswer && (
+            {(polishedAnswer || editingStarId) && (
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
                 <div className="text-xs font-semibold text-slate-900">完成版STAR回答（そのまま話せる台本）</div>
                 <textarea
                   rows={4}
                   value={polishedAnswer}
                   onChange={(e) => setPolishedAnswer(e.target.value)}
+                  placeholder="完成版の回答台本を直接編集できます"
                   className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md leading-relaxed"
                 />
-                {followUpQuestions.length > 0 && (
-                  <div className="space-y-1">
-                    <div className="text-xs font-semibold text-slate-800">想定される深掘り質問</div>
-                    <ul className="pl-4 list-disc text-xs text-slate-600 space-y-1">
-                      {followUpQuestions.map((fq, i) => (
-                        <li key={i}>{fq}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
+                <div className="space-y-1">
+                  <label className="block text-xs font-semibold text-slate-800">
+                    想定される深掘り質問（1行に1質問）
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={followUpQuestions.join('\n')}
+                    onChange={(e) =>
+                      setFollowUpQuestions(
+                        e.target.value
+                          .split('\n')
+                          .map((q) => q.trim())
+                          .filter(Boolean)
+                      )
+                    }
+                    placeholder="面接官から想定される深掘り質問"
+                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-md leading-relaxed"
+                  />
+                </div>
               </div>
             )}
           </form>
@@ -749,22 +969,118 @@ export function Step11StarAndResearch({ workspace, onSync, onError }: PhaseProps
 
               {activeNotebook && (
                 <div className="lg:col-span-8 space-y-5">
-                  <div className="border-b border-slate-200 pb-3">
-                    <h3 className="text-base font-semibold text-slate-900">{activeNotebook.company} — 企業調査ノート</h3>
-                    <div className="text-xs text-slate-500 mt-0.5">{activeNotebook.role}</div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
+                    <div>
+                      <h3 className="text-base font-semibold text-slate-900">
+                        {activeNotebook.company} — 企業調査ノート
+                      </h3>
+                      <div className="text-xs text-slate-500 mt-0.5">{activeNotebook.role}</div>
+                    </div>
+                    {!editingNotebook && (
+                      <button
+                        type="button"
+                        onClick={() => openEditNotebook(activeNotebook)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md whitespace-nowrap"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        ノートを編集
+                      </button>
+                    )}
                   </div>
 
-                  <SimpleMarkdown content={activeNotebook.researchMarkdown} />
-
-                  {activeNotebook.reverseQuestions.length > 0 && (
-                    <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
-                      <h4 className="text-sm font-semibold text-slate-900">面接で使える逆質問リスト</h4>
-                      <ol className="pl-4 list-decimal space-y-1.5 text-sm text-slate-700">
-                        {activeNotebook.reverseQuestions.map((rq, i) => (
-                          <li key={i}>{rq}</li>
-                        ))}
-                      </ol>
+                  {editingNotebook ? (
+                    <div className="space-y-4 p-4 bg-slate-50 border border-slate-200 rounded-lg">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">企業名 *</label>
+                          <input
+                            type="text"
+                            value={notebookDraft.company}
+                            onChange={(e) => setNotebookDraft({ ...notebookDraft, company: e.target.value })}
+                            className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">応募ポジション</label>
+                          <input
+                            type="text"
+                            value={notebookDraft.role}
+                            onChange={(e) => setNotebookDraft({ ...notebookDraft, role: e.target.value })}
+                            className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">自分の調査メモ・着眼点</label>
+                        <textarea
+                          rows={2}
+                          value={notebookDraft.userNotes}
+                          onChange={(e) => setNotebookDraft({ ...notebookDraft, userNotes: e.target.value })}
+                          className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          企業ブリーフィング本文（Markdown対応）
+                        </label>
+                        <textarea
+                          rows={10}
+                          value={notebookDraft.researchMarkdown}
+                          onChange={(e) => setNotebookDraft({ ...notebookDraft, researchMarkdown: e.target.value })}
+                          className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md leading-relaxed"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          面接で使える逆質問リスト（1行に1質問）
+                        </label>
+                        <textarea
+                          rows={4}
+                          value={notebookDraft.reverseQuestions}
+                          onChange={(e) => setNotebookDraft({ ...notebookDraft, reverseQuestions: e.target.value })}
+                          className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md leading-relaxed"
+                        />
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingNotebook(false)}
+                          className="px-3.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+                        >
+                          キャンセル
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!notebookDraft.company.trim()}
+                          onClick={() => handleSaveNotebookEdit(activeNotebook)}
+                          className="px-3.5 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-50"
+                        >
+                          変更を保存
+                        </button>
+                      </div>
                     </div>
+                  ) : (
+                    <>
+                      {activeNotebook.userNotes && (
+                        <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-md text-xs text-slate-700 space-y-1">
+                          <div className="font-semibold text-slate-900">調査メモ・着眼点</div>
+                          <p className="whitespace-pre-line leading-relaxed">{activeNotebook.userNotes}</p>
+                        </div>
+                      )}
+
+                      <SimpleMarkdown content={activeNotebook.researchMarkdown} />
+
+                      {activeNotebook.reverseQuestions.length > 0 && (
+                        <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
+                          <h4 className="text-sm font-semibold text-slate-900">面接で使える逆質問リスト</h4>
+                          <ol className="pl-4 list-decimal space-y-1.5 text-sm text-slate-700">
+                            {activeNotebook.reverseQuestions.map((rq, i) => (
+                              <li key={i}>{rq}</li>
+                            ))}
+                          </ol>
+                        </div>
+                      )}
+                    </>
                   )}
 
                   {activeNotebook.sources.length > 0 && (
@@ -841,7 +1157,19 @@ export function Step12MockAndFollowUp({
   // Follow-up state
   const [followUp, setFollowUp] = useState(workspace.followUp);
   const [fuLoading, setFuLoading] = useState(false);
+  const [fuSavedNotice, setFuSavedNotice] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+  const [editingFuChecklist, setEditingFuChecklist] = useState(false);
+  const [fuChecklistDraft, setFuChecklistDraft] = useState<Array<{ id: string; item: string; done: boolean }>>([]);
+
+  // Saved Mock Session inline edit state
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [editSession, setEditSession] = useState({
+    company: '',
+    role: '',
+    persona: '',
+    feedbackMarkdown: '',
+  });
 
   const careerFingerprint = [
     workspace.experiences.map((e) => `${e.id}:${e.title}`).join(','),
@@ -1185,12 +1513,43 @@ export function Step12MockAndFollowUp({
     }
   };
 
+  const startEditSession = (sess: MockSession) => {
+    setEditingSessionId(sess.id);
+    setEditSession({
+      company: sess.company,
+      role: sess.role,
+      persona: sess.persona,
+      feedbackMarkdown: sess.feedbackMarkdown,
+    });
+  };
+
+  const handleSaveSessionEdit = async (sess: MockSession) => {
+    if (!editSession.company.trim()) return;
+    try {
+      const res = await apiRequest<WorkspaceResponse>('/api/mock-sessions', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...sess,
+          company: editSession.company.trim(),
+          role: editSession.role.trim(),
+          persona: editSession.persona.trim(),
+          feedbackMarkdown: editSession.feedbackMarkdown,
+        }),
+      });
+      onSync(res);
+      setEditingSessionId(null);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : '模擬面接履歴の更新に失敗しました。');
+    }
+  };
+
   const handleDeleteSession = async (id: string) => {
     try {
       const res = await apiRequest<WorkspaceResponse>(`/api/mock-sessions/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
       onSync(res);
+      if (editingSessionId === id) setEditingSessionId(null);
     } catch (err) {
       onError(err instanceof Error ? err.message : '履歴の削除に失敗しました。');
     }
@@ -1218,11 +1577,15 @@ export function Step12MockAndFollowUp({
     }
   };
 
-  const persistFollowUp = async (next: typeof followUp) => {
+  const persistFollowUp = async (next: typeof followUp, showNotice = false) => {
     setFollowUp(next);
     try {
       const res = await saveKvSection('followUp', next);
       onSync(res);
+      if (showNotice) {
+        setFuSavedNotice(true);
+        setTimeout(() => setFuSavedNotice(false), 1800);
+      }
     } catch (err) {
       onError(err instanceof Error ? err.message : '保存に失敗しました。');
     }
@@ -1549,56 +1912,135 @@ export function Step12MockAndFollowUp({
             <section className="space-y-3">
               <h3 className="text-sm font-semibold text-slate-900">SQLiteに保存済みの模擬面接履歴</h3>
               <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg">
-                {workspace.mockSessions.map((sess) => (
-                  <details key={sess.id} className="group p-4">
-                    <summary className="flex items-center justify-between gap-3 cursor-pointer list-none">
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-slate-900">
-                          {sess.company} — {sess.role}
+                {workspace.mockSessions.map((sess) => {
+                  const isEditing = editingSessionId === sess.id;
+                  return (
+                    <details key={sess.id} open={isEditing || undefined} className="group p-4">
+                      <summary className="flex items-center justify-between gap-3 cursor-pointer list-none">
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-slate-900">
+                            {sess.company} — {sess.role}
+                          </div>
+                          <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 mt-0.5">
+                            <span>{sess.mode === 'live-voice' ? 'Gemini Live 音声' : 'テキストチャット'}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{sess.persona}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono tabular-nums">{sess.createdAt.slice(0, 10)}</span>
+                          </div>
                         </div>
-                        <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 mt-0.5">
-                          <span>{sess.mode === 'live-voice' ? 'Gemini Live 音声' : 'テキストチャット'}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{sess.persona}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono tabular-nums">{sess.createdAt.slice(0, 10)}</span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              if (isEditing) setEditingSessionId(null);
+                              else startEditSession(sess);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-md whitespace-nowrap"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            {isEditing ? '閉じる' : '編集'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              handleDeleteSession(sess.id);
+                            }}
+                            className="p-1.5 text-slate-400 hover:text-red-600"
+                            aria-label="履歴削除"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
+                      </summary>
+                      <div className="mt-4 pt-4 border-t border-slate-100 space-y-4">
+                        {isEditing ? (
+                          <div className="space-y-3 p-3.5 bg-slate-50 border border-slate-200 rounded-md">
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                              <div>
+                                <label className="block text-xs font-medium text-slate-700 mb-1">企業名 *</label>
+                                <input
+                                  type="text"
+                                  value={editSession.company}
+                                  onChange={(e) => setEditSession({ ...editSession, company: e.target.value })}
+                                  className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-medium text-slate-700 mb-1">ポジション</label>
+                                <input
+                                  type="text"
+                                  value={editSession.role}
+                                  onChange={(e) => setEditSession({ ...editSession, role: e.target.value })}
+                                  className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                                />
+                              </div>
+                              <div>
+                                <label className="block text-xs font-medium text-slate-700 mb-1">面接官タイプ</label>
+                                <input
+                                  type="text"
+                                  value={editSession.persona}
+                                  onChange={(e) => setEditSession({ ...editSession, persona: e.target.value })}
+                                  className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                                />
+                              </div>
+                            </div>
+                            <div>
+                              <label className="block text-xs font-medium text-slate-700 mb-1">
+                                講評・振り返りメモ（Markdown対応）
+                              </label>
+                              <textarea
+                                rows={6}
+                                value={editSession.feedbackMarkdown}
+                                onChange={(e) => setEditSession({ ...editSession, feedbackMarkdown: e.target.value })}
+                                className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md leading-relaxed"
+                              />
+                            </div>
+                            <div className="flex justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setEditingSessionId(null)}
+                                className="px-3.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+                              >
+                                キャンセル
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!editSession.company.trim()}
+                                onClick={() => handleSaveSessionEdit(sess)}
+                                className="px-3.5 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-50"
+                              >
+                                変更を保存
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          sess.feedbackMarkdown && (
+                            <div>
+                              <div className="text-xs font-semibold text-slate-900 mb-1">講評</div>
+                              <SimpleMarkdown content={sess.feedbackMarkdown} />
+                            </div>
+                          )
+                        )}
+                        {sess.transcript.length > 0 && (
+                          <div className="space-y-1.5">
+                            <div className="text-xs font-semibold text-slate-900">対話ログ</div>
+                            {sess.transcript.map((t, i) => (
+                              <p key={i} className="text-xs text-slate-600 leading-relaxed">
+                                <span className="font-medium text-slate-900 mr-1.5">
+                                  [{t.role === 'interviewer' ? '面接官' : 'あなた'}]
+                                </span>
+                                {t.text}
+                              </p>
+                            ))}
+                          </div>
+                        )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          handleDeleteSession(sess.id);
-                        }}
-                        className="p-1.5 text-slate-400 hover:text-red-600"
-                        aria-label="履歴削除"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </summary>
-                    <div className="mt-4 pt-4 border-t border-slate-100 space-y-4">
-                      {sess.feedbackMarkdown && (
-                        <div>
-                          <div className="text-xs font-semibold text-slate-900 mb-1">講評</div>
-                          <SimpleMarkdown content={sess.feedbackMarkdown} />
-                        </div>
-                      )}
-                      {sess.transcript.length > 0 && (
-                        <div className="space-y-1.5">
-                          <div className="text-xs font-semibold text-slate-900">対話ログ</div>
-                          {sess.transcript.map((t, i) => (
-                            <p key={i} className="text-xs text-slate-600 leading-relaxed">
-                              <span className="font-medium text-slate-900 mr-1.5">
-                                [{t.role === 'interviewer' ? '面接官' : 'あなた'}]
-                              </span>
-                              {t.text}
-                            </p>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </details>
-                ))}
+                    </details>
+                  );
+                })}
               </div>
             </section>
           )}
@@ -1652,10 +2094,11 @@ export function Step12MockAndFollowUp({
             <div className="md:col-span-3 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => persistFollowUp(followUp)}
-                className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+                onClick={() => persistFollowUp(followUp, true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md whitespace-nowrap"
               >
-                メモを保存
+                {fuSavedNotice && <Check className="w-4 h-4 text-emerald-600" />}
+                {fuSavedNotice ? '保存しました' : 'メモを保存'}
               </button>
               <button
                 type="button"
@@ -1730,31 +2173,110 @@ export function Step12MockAndFollowUp({
             </div>
 
             <div className="p-4 border border-slate-200 rounded-lg space-y-2.5">
-              <h3 className="text-sm font-semibold text-slate-900">フォローアップ実行チェックリスト</h3>
-              <div className="space-y-2">
-                {followUp.followUpChecklist.map((c) => (
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-900">フォローアップ実行チェックリスト</h3>
+                {!editingFuChecklist && (
                   <button
-                    key={c.id}
                     type="button"
-                    onClick={() =>
-                      persistFollowUp({
-                        ...followUp,
-                        followUpChecklist: followUp.followUpChecklist.map((x) =>
-                          x.id === c.id ? { ...x, done: !x.done } : x
-                        ),
-                      })
-                    }
-                    className="flex items-start gap-2.5 text-left w-full text-sm"
+                    onClick={() => {
+                      setFuChecklistDraft(followUp.followUpChecklist.map((c) => ({ ...c })));
+                      setEditingFuChecklist(true);
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-md whitespace-nowrap"
                   >
-                    {c.done ? (
-                      <CheckSquare className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
-                    ) : (
-                      <Square className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
-                    )}
-                    <span className={c.done ? 'line-through text-slate-400' : 'text-slate-700'}>{c.item}</span>
+                    <Pencil className="w-3.5 h-3.5" />
+                    編集
                   </button>
-                ))}
+                )}
               </div>
+              {editingFuChecklist ? (
+                <div className="space-y-2.5">
+                  <div className="space-y-2">
+                    {fuChecklistDraft.map((row, idx) => (
+                      <div key={row.id} className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={row.item}
+                          onChange={(e) =>
+                            setFuChecklistDraft(
+                              fuChecklistDraft.map((r, i) => (i === idx ? { ...r, item: e.target.value } : r))
+                            )
+                          }
+                          placeholder="チェック項目を入力"
+                          className="flex-1 px-2.5 py-1.5 text-sm border border-slate-300 rounded-md"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setFuChecklistDraft(fuChecklistDraft.filter((_, i) => i !== idx))}
+                          className="p-1.5 text-slate-400 hover:text-red-600 rounded-md shrink-0"
+                          aria-label="項目削除"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFuChecklistDraft([...fuChecklistDraft, { id: `fu-${Date.now()}`, item: '', done: false }])
+                      }
+                      className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      項目を追加
+                    </button>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingFuChecklist(false)}
+                        className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+                      >
+                        キャンセル
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const cleaned = fuChecklistDraft
+                            .map((r) => ({ ...r, item: r.item.trim() }))
+                            .filter((r) => r.item.length > 0);
+                          await persistFollowUp({ ...followUp, followUpChecklist: cleaned });
+                          setEditingFuChecklist(false);
+                        }}
+                        className="px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md"
+                      >
+                        変更を保存
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {followUp.followUpChecklist.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() =>
+                        persistFollowUp({
+                          ...followUp,
+                          followUpChecklist: followUp.followUpChecklist.map((x) =>
+                            x.id === c.id ? { ...x, done: !x.done } : x
+                          ),
+                        })
+                      }
+                      className="flex items-start gap-2.5 text-left w-full text-sm"
+                    >
+                      {c.done ? (
+                        <CheckSquare className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
+                      ) : (
+                        <Square className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
+                      )}
+                      <span className={c.done ? 'line-through text-slate-400' : 'text-slate-700'}>{c.item}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>

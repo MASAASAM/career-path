@@ -5,10 +5,12 @@ import {
   Copy,
   Download,
   Loader2,
+  Pencil,
   Plus,
   Sparkles,
   Square,
   Trash2,
+  X,
 } from 'lucide-react';
 import { apiRequest, saveKvSection, type WorkspaceResponse } from '../../lib/api.ts';
 import { downloadTextFile } from '../../lib/csv.ts';
@@ -27,9 +29,24 @@ interface PhaseProps {
 export function Step4JobPlan({ workspace, onSync, onError }: PhaseProps) {
   const [plan, setPlan] = useState(workspace.jobPlan);
   const [aiLoading, setAiLoading] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
   const [newWeek, setNewWeek] = useState('第1週');
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskCat, setNewTaskCat] = useState('応募');
+
+  // Inline edit state for strategy summary & KPIs
+  const [editingStrategy, setEditingStrategy] = useState(false);
+  const [strategyDraft, setStrategyDraft] = useState('');
+  const [kpisDraft, setKpisDraft] = useState('');
+
+  // Inline edit state for individual tasks
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [editTask, setEditTask] = useState<{
+    week: string;
+    category: string;
+    title: string;
+    detail: string;
+  }>({ week: '', category: '応募', title: '', detail: '' });
 
   useEffect(() => {
     setPlan(workspace.jobPlan);
@@ -55,14 +72,64 @@ export function Step4JobPlan({ workspace, onSync, onError }: PhaseProps) {
     }
   };
 
-  const persistPlan = async (next: typeof plan) => {
+  const persistPlan = async (next: typeof plan, showNotice = false) => {
     setPlan(next);
     try {
       const res = await saveKvSection('jobPlan', next);
       onSync(res);
+      if (showNotice) {
+        setSavedNotice(true);
+        setTimeout(() => setSavedNotice(false), 1800);
+      }
     } catch (err) {
       onError(err instanceof Error ? err.message : 'プランの保存に失敗しました。');
     }
+  };
+
+  const startEditStrategy = () => {
+    setStrategyDraft(plan.strategySummary);
+    setKpisDraft(plan.kpis.join('\n'));
+    setEditingStrategy(true);
+  };
+
+  const saveStrategyEdit = async () => {
+    const nextKpis = kpisDraft
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    await persistPlan({
+      ...plan,
+      strategySummary: strategyDraft.trim(),
+      kpis: nextKpis,
+    });
+    setEditingStrategy(false);
+  };
+
+  const startEditTask = (task: PlanTask) => {
+    setEditingTaskId(task.id);
+    setEditTask({
+      week: task.week,
+      category: task.category,
+      title: task.title,
+      detail: task.detail,
+    });
+  };
+
+  const saveTaskEdit = async (task: PlanTask) => {
+    if (!editTask.title.trim()) return;
+    const nextTasks = plan.tasks.map((t) =>
+      t.id === task.id
+        ? {
+            ...t,
+            week: editTask.week.trim() || t.week,
+            category: editTask.category,
+            title: editTask.title.trim(),
+            detail: editTask.detail.trim(),
+          }
+        : t
+    );
+    await persistPlan({ ...plan, tasks: nextTasks });
+    setEditingTaskId(null);
   };
 
   const toggleTask = (id: string) => {
@@ -72,6 +139,7 @@ export function Step4JobPlan({ workspace, onSync, onError }: PhaseProps) {
 
   const deleteTask = (id: string) => {
     const nextTasks = plan.tasks.filter((t) => t.id !== id);
+    if (editingTaskId === id) setEditingTaskId(null);
     persistPlan({ ...plan, tasks: nextTasks });
   };
 
@@ -138,7 +206,15 @@ export function Step4JobPlan({ workspace, onSync, onError }: PhaseProps) {
             className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
           />
         </div>
-        <div className="sm:col-span-2 lg:col-span-4 flex justify-end">
+        <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => persistPlan(plan, true)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap"
+          >
+            {savedNotice && <Check className="w-4 h-4 text-emerald-600" />}
+            {savedNotice ? '基本設定を保存しました' : '基本設定を保存'}
+          </button>
           <button
             type="button"
             disabled={aiLoading}
@@ -151,19 +227,73 @@ export function Step4JobPlan({ workspace, onSync, onError }: PhaseProps) {
         </div>
       </section>
 
-      {plan.strategySummary && (
+      {(plan.strategySummary || plan.kpis.length > 0 || editingStrategy) && (
         <section className="p-5 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
-          <h3 className="text-sm font-semibold text-slate-900">全体戦略サマリー</h3>
-          <p className="text-sm text-slate-700 leading-relaxed">{plan.strategySummary}</p>
-          {plan.kpis.length > 0 && (
-            <div className="pt-2 border-t border-slate-200">
-              <div className="text-xs font-semibold text-slate-900 mb-1.5">推奨活動KPI</div>
-              <ul className="grid grid-cols-1 md:grid-cols-2 gap-1.5 pl-4 list-disc text-xs text-slate-700">
-                {plan.kpis.map((kpi, i) => (
-                  <li key={i}>{kpi}</li>
-                ))}
-              </ul>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-slate-900">全体戦略サマリー & 推奨活動KPI</h3>
+            {!editingStrategy && (
+              <button
+                type="button"
+                onClick={startEditStrategy}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-md whitespace-nowrap"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                編集
+              </button>
+            )}
+          </div>
+          {editingStrategy ? (
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">全体戦略サマリー</label>
+                <textarea
+                  rows={3}
+                  value={strategyDraft}
+                  onChange={(e) => setStrategyDraft(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md leading-relaxed"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">推奨活動KPI（1行に1項目）</label>
+                <textarea
+                  rows={4}
+                  value={kpisDraft}
+                  onChange={(e) => setKpisDraft(e.target.value)}
+                  placeholder="例：週3社以上のカスタマイズ応募"
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md leading-relaxed"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingStrategy(false)}
+                  className="px-3.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+                >
+                  キャンセル
+                </button>
+                <button
+                  type="button"
+                  onClick={saveStrategyEdit}
+                  className="px-3.5 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md"
+                >
+                  変更を保存
+                </button>
+              </div>
             </div>
+          ) : (
+            <>
+              <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">{plan.strategySummary}</p>
+              {plan.kpis.length > 0 && (
+                <div className="pt-2 border-t border-slate-200">
+                  <div className="text-xs font-semibold text-slate-900 mb-1.5">推奨活動KPI</div>
+                  <ul className="grid grid-cols-1 md:grid-cols-2 gap-1.5 pl-4 list-disc text-xs text-slate-700">
+                    {plan.kpis.map((kpi, i) => (
+                      <li key={i}>{kpi}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </>
           )}
         </section>
       )}
@@ -218,44 +348,115 @@ export function Step4JobPlan({ workspace, onSync, onError }: PhaseProps) {
           </div>
         ) : (
           <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg">
-            {plan.tasks.map((task) => (
-              <div key={task.id} className="p-4 flex items-start justify-between gap-4 hover:bg-slate-50/70 transition-colors">
-                <button
-                  type="button"
-                  onClick={() => toggleTask(task.id)}
-                  className="flex items-start gap-3 text-left flex-1 min-w-0"
-                >
-                  {task.completed ? (
-                    <CheckSquare className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
+            {plan.tasks.map((task) => {
+              const isEditing = editingTaskId === task.id;
+              return (
+                <div key={task.id} className="p-4 hover:bg-slate-50/70 transition-colors">
+                  {isEditing ? (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                        <input
+                          type="text"
+                          value={editTask.week}
+                          onChange={(e) => setEditTask({ ...editTask, week: e.target.value })}
+                          placeholder="第1週"
+                          className="px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                        />
+                        <select
+                          value={editTask.category}
+                          onChange={(e) => setEditTask({ ...editTask, category: e.target.value })}
+                          className="px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                        >
+                          <option value="自己分析">自己分析</option>
+                          <option value="書類">書類</option>
+                          <option value="応募">応募</option>
+                          <option value="ネットワーキング">ネットワーキング</option>
+                          <option value="面接">面接</option>
+                        </select>
+                        <input
+                          type="text"
+                          value={editTask.title}
+                          onChange={(e) => setEditTask({ ...editTask, title: e.target.value })}
+                          placeholder="タスク名 *"
+                          className="sm:col-span-2 px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                        />
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={editTask.detail}
+                        onChange={(e) => setEditTask({ ...editTask, detail: e.target.value })}
+                        placeholder="具体的なアクション詳細・メモ（任意）"
+                        className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingTaskId(null)}
+                          className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+                        >
+                          キャンセル
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!editTask.title.trim()}
+                          onClick={() => saveTaskEdit(task)}
+                          className="px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-50"
+                        >
+                          変更を保存
+                        </button>
+                      </div>
+                    </div>
                   ) : (
-                    <Square className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
+                    <div className="flex items-start justify-between gap-4">
+                      <button
+                        type="button"
+                        onClick={() => toggleTask(task.id)}
+                        className="flex items-start gap-3 text-left flex-1 min-w-0"
+                      >
+                        {task.completed ? (
+                          <CheckSquare className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
+                        ) : (
+                          <Square className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
+                        )}
+                        <div className="space-y-1 min-w-0">
+                          <div className="text-xs text-slate-500 flex items-center gap-2">
+                            <span className="font-mono tabular-nums">{task.week}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{task.category}</span>
+                          </div>
+                          <div
+                            className={`text-sm font-medium ${
+                              task.completed ? 'line-through text-slate-400' : 'text-slate-900'
+                            }`}
+                          >
+                            {task.title}
+                          </div>
+                          {task.detail && <p className="text-xs text-slate-600 leading-relaxed">{task.detail}</p>}
+                        </div>
+                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => startEditTask(task)}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-md whitespace-nowrap"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          編集
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteTask(task.id)}
+                          className="p-1.5 text-slate-400 hover:text-red-600 rounded-md shrink-0"
+                          aria-label="タスク削除"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
                   )}
-                  <div className="space-y-1 min-w-0">
-                    <div className="text-xs text-slate-500 flex items-center gap-2">
-                      <span className="font-mono tabular-nums">{task.week}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{task.category}</span>
-                    </div>
-                    <div
-                      className={`text-sm font-medium ${
-                        task.completed ? 'line-through text-slate-400' : 'text-slate-900'
-                      }`}
-                    >
-                      {task.title}
-                    </div>
-                    {task.detail && <p className="text-xs text-slate-600 leading-relaxed">{task.detail}</p>}
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => deleteTask(task.id)}
-                  className="p-1.5 text-slate-400 hover:text-red-600 rounded-md shrink-0"
-                  aria-label="タスク削除"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            ))}
+                </div>
+              );
+            })}
           </div>
         )}
       </section>
@@ -274,6 +475,13 @@ export function Step5Documents({ workspace, onSync, onError }: PhaseProps) {
   const [pdfBusy, setPdfBusy] = useState(false);
   const [activeDocId, setActiveDocId] = useState<string | null>(workspace.documents[0]?.id ?? null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [editingMeta, setEditingMeta] = useState(false);
+  const [metaDraft, setMetaDraft] = useState({
+    company: '',
+    role: '',
+    atsKeywords: '',
+    customizationTips: '',
+  });
 
   useEffect(() => {
     if (!activeDocId && workspace.documents.length > 0) {
@@ -281,7 +489,39 @@ export function Step5Documents({ workspace, onSync, onError }: PhaseProps) {
     }
   }, [workspace.documents, activeDocId]);
 
+  useEffect(() => {
+    setEditingMeta(false);
+  }, [activeDocId]);
+
   const activeDoc = workspace.documents.find((d) => d.id === activeDocId) ?? workspace.documents[0] ?? null;
+
+  const openEditMeta = (doc: TailoredDocument) => {
+    setMetaDraft({
+      company: doc.company,
+      role: doc.role,
+      atsKeywords: doc.atsKeywords.join(', '),
+      customizationTips: doc.customizationTips.join('\n'),
+    });
+    setEditingMeta(true);
+  };
+
+  const saveEditMeta = async (doc: TailoredDocument) => {
+    if (!metaDraft.company.trim()) return;
+    await handleUpdateDoc({
+      ...doc,
+      company: metaDraft.company.trim(),
+      role: metaDraft.role.trim(),
+      atsKeywords: metaDraft.atsKeywords
+        .split(/[,、\n]/)
+        .map((k) => k.trim())
+        .filter(Boolean),
+      customizationTips: metaDraft.customizationTips
+        .split('\n')
+        .map((t) => t.trim())
+        .filter(Boolean),
+    });
+    setEditingMeta(false);
+  };
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -449,7 +689,15 @@ export function Step5Documents({ workspace, onSync, onError }: PhaseProps) {
                   <h3 className="text-base font-semibold text-slate-900">{activeDoc.company}</h3>
                   <div className="text-xs text-slate-500">{activeDoc.role}</div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => (editingMeta ? setEditingMeta(false) : openEditMeta(activeDoc))}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md whitespace-nowrap"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    {editingMeta ? '編集を閉じる' : '企業名・キーワード編集'}
+                  </button>
                   <button
                     type="button"
                     disabled={pdfBusy}
@@ -470,7 +718,71 @@ export function Step5Documents({ workspace, onSync, onError }: PhaseProps) {
                 </div>
               </div>
 
-              {activeDoc.atsKeywords.length > 0 && (
+              {editingMeta && (
+                <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">応募先企業名 *</label>
+                      <input
+                        type="text"
+                        value={metaDraft.company}
+                        onChange={(e) => setMetaDraft({ ...metaDraft, company: e.target.value })}
+                        className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">応募ポジション</label>
+                      <input
+                        type="text"
+                        value={metaDraft.role}
+                        onChange={(e) => setMetaDraft({ ...metaDraft, role: e.target.value })}
+                        className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      求人重要キーワード（カンマ区切り）
+                    </label>
+                    <input
+                      type="text"
+                      value={metaDraft.atsKeywords}
+                      onChange={(e) => setMetaDraft({ ...metaDraft, atsKeywords: e.target.value })}
+                      className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      カスタマイズ助言メモ（1行に1項目）
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={metaDraft.customizationTips}
+                      onChange={(e) => setMetaDraft({ ...metaDraft, customizationTips: e.target.value })}
+                      className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingMeta(false)}
+                      className="px-3.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+                    >
+                      キャンセル
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!metaDraft.company.trim()}
+                      onClick={() => saveEditMeta(activeDoc)}
+                      className="px-3.5 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-50"
+                    >
+                      変更を保存
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {activeDoc.atsKeywords.length > 0 && !editingMeta && (
                 <div className="text-xs text-slate-600 leading-relaxed">
                   <span className="font-semibold text-slate-900 mr-2">求人重要キーワード：</span>
                   {activeDoc.atsKeywords.join(' · ')}
@@ -565,8 +877,17 @@ export function Step6OnlinePresence({ workspace, onSync, onError }: PhaseProps) 
   const [goalNote, setGoalNote] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+  const [editingCalendar, setEditingCalendar] = useState(false);
+  const [calendarDraft, setCalendarDraft] = useState('');
+  const [editingAudit, setEditingAudit] = useState(false);
+  const [auditDraft, setAuditDraft] = useState<Array<{ item: string; done: boolean }>>([]);
 
   const current = workspace.onlinePresence[selectedPlatform];
+
+  useEffect(() => {
+    setEditingCalendar(false);
+    setEditingAudit(false);
+  }, [selectedPlatform]);
 
   const handleGenerate = async () => {
     setAiLoading(true);
@@ -699,42 +1020,169 @@ export function Step6OnlinePresence({ workspace, onSync, onError }: PhaseProps) 
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
             <div className="p-4 border border-slate-200 rounded-lg space-y-2.5">
-              <h3 className="text-sm font-semibold text-slate-900">4週間の発信テーマカレンダー</h3>
-              <ol className="space-y-2 pl-4 list-decimal text-sm text-slate-700">
-                {current.contentCalendar.map((topic, i) => (
-                  <li key={i} className="leading-relaxed">
-                    {topic}
-                  </li>
-                ))}
-              </ol>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-900">4週間の発信テーマカレンダー</h3>
+                {!editingCalendar && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCalendarDraft(current.contentCalendar.join('\n'));
+                      setEditingCalendar(true);
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-md whitespace-nowrap"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    編集
+                  </button>
+                )}
+              </div>
+              {editingCalendar ? (
+                <div className="space-y-2.5">
+                  <textarea
+                    rows={5}
+                    value={calendarDraft}
+                    onChange={(e) => setCalendarDraft(e.target.value)}
+                    placeholder="1行に1テーマずつ入力"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md leading-relaxed"
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingCalendar(false)}
+                      className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+                    >
+                      キャンセル
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const nextCal = calendarDraft
+                          .split('\n')
+                          .map((s) => s.trim())
+                          .filter(Boolean);
+                        await updateCurrent({ contentCalendar: nextCal });
+                        setEditingCalendar(false);
+                      }}
+                      className="px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md"
+                    >
+                      変更を保存
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <ol className="space-y-2 pl-4 list-decimal text-sm text-slate-700">
+                  {current.contentCalendar.map((topic, i) => (
+                    <li key={i} className="leading-relaxed">
+                      {topic}
+                    </li>
+                  ))}
+                </ol>
+              )}
             </div>
 
             <div className="p-4 border border-slate-200 rounded-lg space-y-2.5">
-              <h3 className="text-sm font-semibold text-slate-900">プロフィール完成度チェック</h3>
-              <div className="space-y-2">
-                {current.auditChecklist.map((check, i) => (
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-900">プロフィール完成度チェック</h3>
+                {!editingAudit && (
                   <button
-                    key={i}
                     type="button"
                     onClick={() => {
-                      const nextList = current.auditChecklist.map((c, idx) =>
-                        idx === i ? { ...c, done: !c.done } : c
-                      );
-                      updateCurrent({ auditChecklist: nextList });
+                      setAuditDraft(current.auditChecklist.map((c) => ({ ...c })));
+                      setEditingAudit(true);
                     }}
-                    className="flex items-start gap-2.5 text-left w-full text-sm"
+                    className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-md whitespace-nowrap"
                   >
-                    {check.done ? (
-                      <CheckSquare className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
-                    ) : (
-                      <Square className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
-                    )}
-                    <span className={check.done ? 'line-through text-slate-400' : 'text-slate-700'}>
-                      {check.item}
-                    </span>
+                    <Pencil className="w-3.5 h-3.5" />
+                    編集
                   </button>
-                ))}
+                )}
               </div>
+              {editingAudit ? (
+                <div className="space-y-2.5">
+                  <div className="space-y-2">
+                    {auditDraft.map((row, idx) => (
+                      <div key={idx} className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={row.item}
+                          onChange={(e) =>
+                            setAuditDraft(
+                              auditDraft.map((r, i) => (i === idx ? { ...r, item: e.target.value } : r))
+                            )
+                          }
+                          placeholder="チェック項目を入力"
+                          className="flex-1 px-2.5 py-1.5 text-sm border border-slate-300 rounded-md"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setAuditDraft(auditDraft.filter((_, i) => i !== idx))}
+                          className="p-1.5 text-slate-400 hover:text-red-600 rounded-md shrink-0"
+                          aria-label="項目削除"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setAuditDraft([...auditDraft, { item: '', done: false }])}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      項目を追加
+                    </button>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingAudit(false)}
+                        className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+                      >
+                        キャンセル
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const cleaned = auditDraft
+                            .map((r) => ({ ...r, item: r.item.trim() }))
+                            .filter((r) => r.item.length > 0);
+                          await updateCurrent({ auditChecklist: cleaned });
+                          setEditingAudit(false);
+                        }}
+                        className="px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md"
+                      >
+                        変更を保存
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {current.auditChecklist.map((check, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => {
+                        const nextList = current.auditChecklist.map((c, idx) =>
+                          idx === i ? { ...c, done: !c.done } : c
+                        );
+                        updateCurrent({ auditChecklist: nextList });
+                      }}
+                      className="flex items-start gap-2.5 text-left w-full text-sm"
+                    >
+                      {check.done ? (
+                        <CheckSquare className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
+                      ) : (
+                        <Square className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
+                      )}
+                      <span className={check.done ? 'line-through text-slate-400' : 'text-slate-700'}>
+                        {check.item}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>

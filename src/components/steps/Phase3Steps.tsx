@@ -6,6 +6,7 @@ import {
   Download,
   ExternalLink,
   Loader2,
+  Pencil,
   Plus,
   Search,
   Sparkles,
@@ -13,6 +14,7 @@ import {
   Table2,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { apiRequest, saveKvSection, type WorkspaceResponse } from '../../lib/api.ts';
 import {
@@ -585,8 +587,70 @@ export function Step8Networking({ workspace, onSync, onError }: PhaseProps) {
     tips: string[];
   } | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  const [editingContactId, setEditingContactId] = useState<string | null>(null);
+  const [editContact, setEditContact] = useState<{
+    name: string;
+    company: string;
+    role: string;
+    relationship: string;
+    channel: string;
+    status: string;
+    lastContactDate: string;
+    notes: string;
+    outreachDraft: string;
+  }>({
+    name: '',
+    company: '',
+    role: '',
+    relationship: '前職の同僚・知人',
+    channel: 'LinkedIn',
+    status: 'アプローチ前',
+    lastContactDate: '',
+    notes: '',
+    outreachDraft: '',
+  });
 
   const selectedContact = workspace.contacts.find((c) => c.id === selectedContactId) ?? null;
+
+  const startEditContact = (c: NetworkContact) => {
+    setEditingContactId(c.id);
+    setEditContact({
+      name: c.name,
+      company: c.company,
+      role: c.role,
+      relationship: c.relationship,
+      channel: c.channel,
+      status: c.status,
+      lastContactDate: c.lastContactDate,
+      notes: c.notes,
+      outreachDraft: c.outreachDraft,
+    });
+  };
+
+  const handleSaveEditContact = async (c: NetworkContact) => {
+    if (!editContact.name.trim()) return;
+    try {
+      const res = await apiRequest<WorkspaceResponse>('/api/contacts', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...c,
+          name: editContact.name.trim(),
+          company: editContact.company.trim(),
+          role: editContact.role.trim(),
+          relationship: editContact.relationship,
+          channel: editContact.channel,
+          status: editContact.status,
+          lastContactDate: editContact.lastContactDate,
+          notes: editContact.notes.trim(),
+          outreachDraft: editContact.outreachDraft,
+        }),
+      });
+      onSync(res);
+      setEditingContactId(null);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : '連絡先の更新に失敗しました。');
+    }
+  };
 
   const handleAddContact = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -765,58 +829,182 @@ export function Step8Networking({ workspace, onSync, onError }: PhaseProps) {
 
         {workspace.contacts.length > 0 && (
           <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg">
-            {workspace.contacts.map((c) => (
-              <div
-                key={c.id}
-                className={`p-3.5 flex flex-wrap items-center justify-between gap-3 ${
-                  selectedContactId === c.id ? 'bg-blue-50/60' : ''
-                }`}
-              >
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold text-slate-900">
-                    {c.name}{' '}
-                    <span className="font-normal text-slate-500 text-xs">
-                      {c.company} {c.role}
-                    </span>
-                  </div>
-                  <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 mt-0.5">
-                    <span>{c.relationship}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{c.channel}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums">最終連絡 {c.lastContactDate || '—'}</span>
-                  </div>
+            {workspace.contacts.map((c) => {
+              const isEditing = editingContactId === c.id;
+              return (
+                <div
+                  key={c.id}
+                  className={`p-3.5 ${selectedContactId === c.id && !isEditing ? 'bg-blue-50/60' : ''}`}
+                >
+                  {isEditing ? (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">氏名 *</label>
+                          <input
+                            type="text"
+                            value={editContact.name}
+                            onChange={(e) => setEditContact({ ...editContact, name: e.target.value })}
+                            className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">企業・組織名</label>
+                          <input
+                            type="text"
+                            value={editContact.company}
+                            onChange={(e) => setEditContact({ ...editContact, company: e.target.value })}
+                            className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">役職・専門</label>
+                          <input
+                            type="text"
+                            value={editContact.role}
+                            onChange={(e) => setEditContact({ ...editContact, role: e.target.value })}
+                            className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">関係性</label>
+                          <select
+                            value={editContact.relationship}
+                            onChange={(e) => setEditContact({ ...editContact, relationship: e.target.value })}
+                            className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                          >
+                            <option value="前職の同僚・知人">前職の同僚・知人</option>
+                            <option value="アルムナイ・卒業生">アルムナイ・卒業生</option>
+                            <option value="勉強会・イベントでの接点">勉強会・イベントでの接点</option>
+                            <option value="採用担当者・リクルーター">採用担当者・リクルーター</option>
+                            <option value="新規アプローチ（コールド）">新規アプローチ（コールド）</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">連絡チャネル</label>
+                          <select
+                            value={editContact.channel}
+                            onChange={(e) => setEditContact({ ...editContact, channel: e.target.value })}
+                            className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                          >
+                            <option value="LinkedIn">LinkedIn</option>
+                            <option value="メール">メール</option>
+                            <option value="Wantedly / YOUTRUST">Wantedly / YOUTRUST</option>
+                            <option value="X (DM)">X (DM)</option>
+                            <option value="紹介経由">紹介経由</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 mb-1">最終連絡日</label>
+                          <input
+                            type="date"
+                            value={editContact.lastContactDate}
+                            onChange={(e) => setEditContact({ ...editContact, lastContactDate: e.target.value })}
+                            className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md font-mono tabular-nums"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">共通点・メモ</label>
+                        <input
+                          type="text"
+                          value={editContact.notes}
+                          onChange={(e) => setEditContact({ ...editContact, notes: e.target.value })}
+                          className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">保存済み文面ドラフト</label>
+                        <textarea
+                          rows={3}
+                          value={editContact.outreachDraft}
+                          onChange={(e) => setEditContact({ ...editContact, outreachDraft: e.target.value })}
+                          placeholder="下部のAI文面作成で自動保存されるほか、直接編集もできます"
+                          className="w-full px-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md"
+                        />
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingContactId(null)}
+                          className="px-3.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+                        >
+                          キャンセル
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!editContact.name.trim()}
+                          onClick={() => handleSaveEditContact(c)}
+                          className="px-3.5 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md disabled:opacity-50"
+                        >
+                          変更を保存
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <div className="text-sm font-semibold text-slate-900">
+                          {c.name}{' '}
+                          <span className="font-normal text-slate-500 text-xs">
+                            {c.company} {c.role}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2">
+                          <span>{c.relationship}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{c.channel}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono tabular-nums">最終連絡 {c.lastContactDate || '—'}</span>
+                        </div>
+                        {c.notes && <p className="text-xs text-slate-600">{c.notes}</p>}
+                        {c.outreachDraft && (
+                          <p className="text-xs text-slate-500 line-clamp-2 bg-slate-50 px-2.5 py-1.5 rounded border border-slate-200 whitespace-pre-line">
+                            {c.outreachDraft}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <select
+                          value={c.status}
+                          onChange={(e) => handleUpdateContactStatus(c, e.target.value)}
+                          className="text-xs border border-slate-300 rounded px-2 py-1 bg-white"
+                        >
+                          <option value="アプローチ前">アプローチ前</option>
+                          <option value="送信済み">送信済み</option>
+                          <option value="返信待ち">返信待ち</option>
+                          <option value="面談設定済">面談設定済</option>
+                          <option value="関係維持中">関係維持中</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedContactId(c.id)}
+                          className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap"
+                        >
+                          文面作成に選択
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => startEditContact(c)}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-md whitespace-nowrap"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          編集
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteContact(c.id)}
+                          className="p-1.5 text-slate-400 hover:text-red-600"
+                          aria-label="削除"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <select
-                    value={c.status}
-                    onChange={(e) => handleUpdateContactStatus(c, e.target.value)}
-                    className="text-xs border border-slate-300 rounded px-2 py-1 bg-white"
-                  >
-                    <option value="アプローチ前">アプローチ前</option>
-                    <option value="送信済み">送信済み</option>
-                    <option value="返信待ち">返信待ち</option>
-                    <option value="面談設定済">面談設定済</option>
-                    <option value="関係維持中">関係維持中</option>
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedContactId(c.id)}
-                    className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap"
-                  >
-                    文面作成に選択
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteContact(c.id)}
-                    className="p-1.5 text-slate-400 hover:text-red-600"
-                    aria-label="削除"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
@@ -924,10 +1112,35 @@ export function Step8Networking({ workspace, onSync, onError }: PhaseProps) {
 export function Step9StrategicApproach({ workspace, onSync, onError }: PhaseProps) {
   const [data, setData] = useState(workspace.strategicApproach);
   const [aiLoading, setAiLoading] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
+
+  // Inline edit states
+  const [editingOverview, setEditingOverview] = useState(false);
+  const [overviewDraft, setOverviewDraft] = useState('');
+  const [editingChannels, setEditingChannels] = useState(false);
+  const [channelsDraft, setChannelsDraft] = useState<Array<{ name: string; tactics: string; frequency: string }>>([]);
+  const [editingQuestions, setEditingQuestions] = useState(false);
+  const [questionsDraft, setQuestionsDraft] = useState('');
+  const [editingActions, setEditingActions] = useState(false);
+  const [actionsDraft, setActionsDraft] = useState<Array<{ id: string; text: string; done: boolean }>>([]);
 
   useEffect(() => {
     setData(workspace.strategicApproach);
   }, [workspace.strategicApproach]);
+
+  const persistStrategic = async (next: typeof data, showNotice = false) => {
+    setData(next);
+    try {
+      const res = await saveKvSection('strategicApproach', next);
+      onSync(res);
+      if (showNotice) {
+        setSavedNotice(true);
+        setTimeout(() => setSavedNotice(false), 1800);
+      }
+    } catch (err) {
+      onError(err instanceof Error ? err.message : '保存に失敗しました。');
+    }
+  };
 
   const handleGenerate = async () => {
     setAiLoading(true);
@@ -952,13 +1165,7 @@ export function Step9StrategicApproach({ workspace, onSync, onError }: PhaseProp
       ...data,
       actionItems: data.actionItems.map((a) => (a.id === id ? { ...a, done: !a.done } : a)),
     };
-    setData(next);
-    try {
-      const res = await saveKvSection('strategicApproach', next);
-      onSync(res);
-    } catch (err) {
-      onError(err instanceof Error ? err.message : '保存に失敗しました。');
-    }
+    await persistStrategic(next);
   };
 
   return (
@@ -984,7 +1191,15 @@ export function Step9StrategicApproach({ workspace, onSync, onError }: PhaseProp
             className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
           />
         </div>
-        <div className="md:col-span-2 flex justify-end">
+        <div className="md:col-span-2 flex flex-wrap justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => persistStrategic(data, true)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap"
+          >
+            {savedNotice && <Check className="w-4 h-4 text-emerald-600" />}
+            {savedNotice ? '基本設定を保存しました' : '基本設定を保存'}
+          </button>
           <button
             type="button"
             disabled={aiLoading}
@@ -997,62 +1212,342 @@ export function Step9StrategicApproach({ workspace, onSync, onError }: PhaseProp
         </div>
       </section>
 
-      {!data.strategyOverview ? (
+      {!data.strategyOverview && data.channels.length === 0 && !editingOverview ? (
         <div className="py-10 px-4 border border-dashed border-slate-300 rounded-lg text-center text-sm text-slate-500">
           求人サイト応募以外のチャネル（アルムナイ・勉強会・カジュアル面談・リファラル）を活用した戦略的アプローチをAIで設計します。
         </div>
       ) : (
         <div className="space-y-6">
-          <div className="p-5 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
-            <h3 className="text-sm font-semibold text-slate-900">全体アプローチ方針</h3>
-            <p className="text-sm text-slate-700 leading-relaxed">{data.strategyOverview}</p>
+          <div className="p-5 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900">全体アプローチ方針</h3>
+              {!editingOverview && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOverviewDraft(data.strategyOverview);
+                    setEditingOverview(true);
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-md whitespace-nowrap"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  編集
+                </button>
+              )}
+            </div>
+            {editingOverview ? (
+              <div className="space-y-2.5">
+                <textarea
+                  rows={4}
+                  value={overviewDraft}
+                  onChange={(e) => setOverviewDraft(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-md leading-relaxed"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingOverview(false)}
+                    className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+                  >
+                    キャンセル
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await persistStrategic({ ...data, strategyOverview: overviewDraft.trim() });
+                      setEditingOverview(false);
+                    }}
+                    className="px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md"
+                  >
+                    変更を保存
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">{data.strategyOverview}</p>
+            )}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {data.channels.map((ch, idx) => (
-              <div key={idx} className="p-4 border border-slate-200 rounded-lg space-y-1.5">
-                <div className="flex items-baseline justify-between gap-2">
-                  <h4 className="text-sm font-semibold text-slate-900">{ch.name}</h4>
-                  <span className="text-xs text-slate-500 font-mono">{ch.frequency}</span>
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900">チャネル別アプローチ戦術</h3>
+              {!editingChannels && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChannelsDraft(data.channels.map((ch) => ({ ...ch })));
+                    setEditingChannels(true);
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-md whitespace-nowrap"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  編集
+                </button>
+              )}
+            </div>
+            {editingChannels ? (
+              <div className="p-4 border border-slate-200 rounded-lg space-y-3 bg-slate-50">
+                {channelsDraft.map((ch, idx) => (
+                  <div key={idx} className="p-3 bg-white border border-slate-200 rounded-md space-y-2">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={ch.name}
+                        onChange={(e) =>
+                          setChannelsDraft(
+                            channelsDraft.map((c, i) => (i === idx ? { ...c, name: e.target.value } : c))
+                          )
+                        }
+                        placeholder="チャネル名（例：アルムナイ・勉強会）"
+                        className="flex-1 px-2.5 py-1.5 text-sm border border-slate-300 rounded-md"
+                      />
+                      <input
+                        type="text"
+                        value={ch.frequency}
+                        onChange={(e) =>
+                          setChannelsDraft(
+                            channelsDraft.map((c, i) => (i === idx ? { ...c, frequency: e.target.value } : c))
+                          )
+                        }
+                        placeholder="頻度（例：週2回）"
+                        className="w-36 px-2.5 py-1.5 text-sm border border-slate-300 rounded-md"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setChannelsDraft(channelsDraft.filter((_, i) => i !== idx))}
+                        className="p-1.5 text-slate-400 hover:text-red-600 rounded-md shrink-0"
+                        aria-label="チャネル削除"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={ch.tactics}
+                      onChange={(e) =>
+                        setChannelsDraft(
+                          channelsDraft.map((c, i) => (i === idx ? { ...c, tactics: e.target.value } : c))
+                        )
+                      }
+                      placeholder="具体的な戦術"
+                      className="w-full px-2.5 py-1.5 text-sm border border-slate-300 rounded-md"
+                    />
+                  </div>
+                ))}
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setChannelsDraft([...channelsDraft, { name: '', frequency: '', tactics: '' }])}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    チャネルを追加
+                  </button>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingChannels(false)}
+                      className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+                    >
+                      キャンセル
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const cleaned = channelsDraft
+                          .map((c) => ({
+                            name: c.name.trim(),
+                            frequency: c.frequency.trim(),
+                            tactics: c.tactics.trim(),
+                          }))
+                          .filter((c) => c.name || c.tactics);
+                        await persistStrategic({ ...data, channels: cleaned });
+                        setEditingChannels(false);
+                      }}
+                      className="px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md"
+                    >
+                      変更を保存
+                    </button>
+                  </div>
                 </div>
-                <p className="text-xs text-slate-700 leading-relaxed">{ch.tactics}</p>
               </div>
-            ))}
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {data.channels.map((ch, idx) => (
+                  <div key={idx} className="p-4 border border-slate-200 rounded-lg space-y-1.5">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <h4 className="text-sm font-semibold text-slate-900">{ch.name}</h4>
+                      <span className="text-xs text-slate-500 font-mono">{ch.frequency}</span>
+                    </div>
+                    <p className="text-xs text-slate-700 leading-relaxed">{ch.tactics}</p>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="p-4 border border-slate-200 rounded-lg space-y-2.5">
-              <h3 className="text-sm font-semibold text-slate-900">情報収集面談（カジュアル面談）の質問バンク</h3>
-              <ol className="pl-4 list-decimal space-y-2 text-sm text-slate-700">
-                {data.informationalQuestions.map((q, i) => (
-                  <li key={i} className="leading-relaxed">
-                    {q}
-                  </li>
-                ))}
-              </ol>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-900">情報収集面談（カジュアル面談）の質問バンク</h3>
+                {!editingQuestions && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuestionsDraft(data.informationalQuestions.join('\n'));
+                      setEditingQuestions(true);
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-md whitespace-nowrap"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    編集
+                  </button>
+                )}
+              </div>
+              {editingQuestions ? (
+                <div className="space-y-2.5">
+                  <textarea
+                    rows={6}
+                    value={questionsDraft}
+                    onChange={(e) => setQuestionsDraft(e.target.value)}
+                    placeholder="1行に1質問ずつ入力"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md leading-relaxed"
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingQuestions(false)}
+                      className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+                    >
+                      キャンセル
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const cleaned = questionsDraft
+                          .split('\n')
+                          .map((q) => q.trim())
+                          .filter(Boolean);
+                        await persistStrategic({ ...data, informationalQuestions: cleaned });
+                        setEditingQuestions(false);
+                      }}
+                      className="px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md"
+                    >
+                      変更を保存
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <ol className="pl-4 list-decimal space-y-2 text-sm text-slate-700">
+                  {data.informationalQuestions.map((q, i) => (
+                    <li key={i} className="leading-relaxed">
+                      {q}
+                    </li>
+                  ))}
+                </ol>
+              )}
             </div>
 
             <div className="p-4 border border-slate-200 rounded-lg space-y-2.5">
-              <h3 className="text-sm font-semibold text-slate-900">ネットワーク拡大アクションチェックリスト</h3>
-              <div className="space-y-2">
-                {data.actionItems.map((item) => (
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-900">ネットワーク拡大アクションチェックリスト</h3>
+                {!editingActions && (
                   <button
-                    key={item.id}
                     type="button"
-                    onClick={() => toggleAction(item.id)}
-                    className="flex items-start gap-2.5 text-left w-full text-sm"
+                    onClick={() => {
+                      setActionsDraft(data.actionItems.map((a) => ({ ...a })));
+                      setEditingActions(true);
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-md whitespace-nowrap"
                   >
-                    {item.done ? (
-                      <CheckSquare className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
-                    ) : (
-                      <Square className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
-                    )}
-                    <span className={item.done ? 'line-through text-slate-400' : 'text-slate-700'}>
-                      {item.text}
-                    </span>
+                    <Pencil className="w-3.5 h-3.5" />
+                    編集
                   </button>
-                ))}
+                )}
               </div>
+              {editingActions ? (
+                <div className="space-y-2.5">
+                  <div className="space-y-2">
+                    {actionsDraft.map((row, idx) => (
+                      <div key={row.id} className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={row.text}
+                          onChange={(e) =>
+                            setActionsDraft(
+                              actionsDraft.map((r, i) => (i === idx ? { ...r, text: e.target.value } : r))
+                            )
+                          }
+                          placeholder="アクション項目を入力"
+                          className="flex-1 px-2.5 py-1.5 text-sm border border-slate-300 rounded-md"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setActionsDraft(actionsDraft.filter((_, i) => i !== idx))}
+                          className="p-1.5 text-slate-400 hover:text-red-600 rounded-md shrink-0"
+                          aria-label="項目削除"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActionsDraft([...actionsDraft, { id: `na-${Date.now()}`, text: '', done: false }])
+                      }
+                      className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      項目を追加
+                    </button>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingActions(false)}
+                        className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+                      >
+                        キャンセル
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const cleaned = actionsDraft
+                            .map((r) => ({ ...r, text: r.text.trim() }))
+                            .filter((r) => r.text.length > 0);
+                          await persistStrategic({ ...data, actionItems: cleaned });
+                          setEditingActions(false);
+                        }}
+                        className="px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md"
+                      >
+                        変更を保存
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {data.actionItems.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => toggleAction(item.id)}
+                      className="flex items-start gap-2.5 text-left w-full text-sm"
+                    >
+                      {item.done ? (
+                        <CheckSquare className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
+                      ) : (
+                        <Square className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
+                      )}
+                      <span className={item.done ? 'line-through text-slate-400' : 'text-slate-700'}>
+                        {item.text}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>
