@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Download, FileText, Loader2, Printer, X } from 'lucide-react';
+import { Check, Download, FileSpreadsheet, FileText, Loader2, Printer, X } from 'lucide-react';
 import { STEPS } from '../constants/steps.ts';
+import { exportWorkspaceToOffice } from '../lib/officeExport.ts';
 import {
   exportWorkspaceToPdf,
   getStepDataSummary,
@@ -10,6 +11,8 @@ import {
 } from '../lib/pdfExport.ts';
 import type { StepId, WorkspaceData } from '../types.ts';
 
+type ReportFormat = 'pdf' | 'docx' | 'xlsx';
+
 interface PdfExportModalProps {
   open: boolean;
   workspace: WorkspaceData;
@@ -18,6 +21,35 @@ interface PdfExportModalProps {
   onRequestBrowserPrint: (options: PdfExportOptions) => void;
 }
 
+const FORMAT_OPTIONS: Array<{
+  id: ReportFormat;
+  label: string;
+  ext: string;
+  description: string;
+}> = [
+  {
+    id: 'pdf',
+    label: 'PDF',
+    ext: '.pdf',
+    description:
+      '各カード・表の行・見出しの高さを事前に計算し、ページ途中で切れない位置へ自動改ページしてA4縦PDFを作成します。提出や印刷に最適です。',
+  },
+  {
+    id: 'docx',
+    label: 'MS Word',
+    ext: '.docx',
+    description:
+      '見出しスタイル・表組み・ページ番号を備えたA4のWord文書（.docx）を出力します。出力後にWordやGoogleドキュメントで自由に追記・整形できます。',
+  },
+  {
+    id: 'xlsx',
+    label: 'MS Excel',
+    ext: '.xlsx',
+    description:
+      'サマリーシートと各ステップ別の構造化シート（固定ヘッダー・オートフィルター・折り返し設定付き）を1冊のExcelブック（.xlsx）にまとめます。',
+  },
+];
+
 export function PdfExportModal({
   open,
   workspace,
@@ -25,6 +57,7 @@ export function PdfExportModal({
   onClose,
   onRequestBrowserPrint,
 }: PdfExportModalProps) {
+  const [format, setFormat] = useState<ReportFormat>('pdf');
   const [scope, setScope] = useState<PdfExportScope>('all');
   const [selectedSteps, setSelectedSteps] = useState<StepId[]>(() =>
     STEPS.filter((s) => hasStepData(workspace, s.id)).map((s) => s.id)
@@ -51,6 +84,7 @@ export function PdfExportModal({
   if (!open) return null;
 
   const currentStepDef = STEPS.find((s) => s.id === activeStep) ?? STEPS[0];
+  const currentFormatMeta = FORMAT_OPTIONS.find((f) => f.id === format) ?? FORMAT_OPTIONS[0];
   const hasDocuments = workspace.documents.length > 0;
   const includesStep12 =
     scope === 'all' ||
@@ -83,18 +117,31 @@ export function PdfExportModal({
     (scope !== 'selected' || selectedSteps.length > 0) &&
     (scope !== 'document' || hasDocuments);
 
-  const handleDownloadPdf = async () => {
+  const handleDownload = async () => {
     if (!canExport || exporting) return;
     setExporting(true);
     setStatusMsg(null);
     setErrorMsg(null);
+    const options = buildOptions();
     try {
-      const result = await exportWorkspaceToPdf(workspace, buildOptions());
-      setStatusMsg(
-        `${result.fileName}（全${result.pageCount}ページ・A4縦）を出力しました。`
-      );
+      if (format === 'pdf') {
+        const result = await exportWorkspaceToPdf(workspace, options);
+        setStatusMsg(
+          `${result.fileName}（全${result.pageCount}ページ・A4縦）を出力しました。`
+        );
+      } else if (format === 'docx') {
+        const result = await exportWorkspaceToOffice('docx', options);
+        setStatusMsg(`${result.fileName}（MS Word形式）をダウンロードしました。`);
+      } else {
+        const result = await exportWorkspaceToOffice('xlsx', options);
+        setStatusMsg(`${result.fileName}（MS Excel形式）をダウンロードしました。`);
+      }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'PDFの出力に失敗しました。');
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : `${currentFormatMeta.label}ファイルの出力に失敗しました。`
+      );
     } finally {
       setExporting(false);
     }
@@ -104,6 +151,20 @@ export function PdfExportModal({
     if (!canExport) return;
     onRequestBrowserPrint(buildOptions());
   };
+
+  const downloadButtonLabel =
+    format === 'pdf'
+      ? 'PDFファイルをダウンロード'
+      : format === 'docx'
+      ? 'Wordファイル（.docx）をダウンロード'
+      : 'Excelファイル（.xlsx）をダウンロード';
+
+  const exportingLabel =
+    format === 'pdf'
+      ? 'PDFを作成中...'
+      : format === 'docx'
+      ? 'Word文書を作成中...'
+      : 'Excelブックを作成中...';
 
   return (
     <div
@@ -115,9 +176,13 @@ export function PdfExportModal({
       <div className="w-full max-w-2xl bg-white border border-slate-200 rounded-lg overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
           <div className="flex items-center gap-2.5">
-            <FileText className="w-5 h-5 text-blue-700 shrink-0" />
+            {format === 'xlsx' ? (
+              <FileSpreadsheet className="w-5 h-5 text-emerald-700 shrink-0" />
+            ) : (
+              <FileText className="w-5 h-5 text-blue-700 shrink-0" />
+            )}
             <h2 id="pdf-export-title" className="text-base font-semibold text-slate-900">
-              PDFレポート出力（A4・見切れ防止レイアウト）
+              レポート出力（PDF / MS Word / MS Excel）
             </h2>
           </div>
           <button
@@ -143,9 +208,44 @@ export function PdfExportModal({
             </div>
           )}
 
-          <p className="text-xs text-slate-600 leading-relaxed">
-            各カード・表の行・見出しの高さを事前に計算し、ページ途中で切れない位置へ自動改ページしてA4縦PDFを作成します。長文のカバーレターや企業調査ノートも全行を折り返して出力します。
-          </p>
+          {/* Output Format Selection */}
+          <div className="space-y-2.5">
+            <div className="text-xs font-semibold text-slate-900">出力形式を選択</div>
+            <div className="grid grid-cols-3 gap-2 p-1 bg-slate-100 rounded-lg">
+              {FORMAT_OPTIONS.map((opt) => {
+                const active = format === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setFormat(opt.id);
+                      setStatusMsg(null);
+                      setErrorMsg(null);
+                    }}
+                    className={`flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {opt.id === 'xlsx' ? (
+                      <FileSpreadsheet
+                        className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-emerald-700' : 'text-slate-400'}`}
+                      />
+                    ) : (
+                      <FileText
+                        className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-blue-700' : 'text-slate-400'}`}
+                      />
+                    )}
+                    <span>{opt.label}</span>
+                    <span className="font-mono text-[11px] text-slate-400">{opt.ext}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">{currentFormatMeta.description}</p>
+          </div>
 
           {/* Export Scope Selection */}
           <fieldset className="space-y-2.5">
@@ -166,7 +266,7 @@ export function PdfExportModal({
               <div className="min-w-0">
                 <div className="text-sm font-medium text-slate-900">全12ステップ総合レポート</div>
                 <div className="text-xs text-slate-500 mt-0.5">
-                  自己分析・求職プラン・応募書類・応募管理表・STAR回答・企業調査・模擬面接講評を1冊のPDFにまとめます。
+                  自己分析・求職プラン・応募書類・応募管理表・STAR回答・企業調査・模擬面接講評を1つのファイルにまとめます。
                 </div>
               </div>
             </label>
@@ -289,11 +389,11 @@ export function PdfExportModal({
               <div className="min-w-0 flex-1 space-y-2">
                 <div>
                   <div className="text-sm font-medium text-slate-900">
-                    応募書類セット（履歴書要約・実績・カバーレター）専用PDF
+                    応募書類セット（履歴書要約・実績・カバーレター）単体出力
                   </div>
                   <div className="text-xs text-slate-500 mt-0.5">
                     {hasDocuments
-                      ? 'ステップ5で作成した企業別カスタマイズ書類を1社単位で綺麗にPDF出力します。'
+                      ? 'ステップ5で作成した企業別カスタマイズ書類を1社単位で出力します（Word編集用や提出用PDFに最適）。'
                       : 'ステップ5で応募書類を作成すると選択できるようになります。'}
                   </div>
                 </div>
@@ -356,31 +456,39 @@ export function PdfExportModal({
         </div>
 
         <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            disabled={!canExport || exporting}
-            onClick={handlePrintPdf}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-md transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
-          >
-            <Printer className="w-4 h-4" />
-            印刷ダイアログでPDF保存
-          </button>
+          {format === 'pdf' ? (
+            <button
+              type="button"
+              disabled={!canExport || exporting}
+              onClick={handlePrintPdf}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-md transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+            >
+              <Printer className="w-4 h-4" />
+              印刷ダイアログでPDF保存
+            </button>
+          ) : (
+            <span className="text-xs text-slate-500">
+              {format === 'docx'
+                ? 'Microsoft Word / Googleドキュメント / LibreOffice で開けます'
+                : 'Microsoft Excel / Googleスプレッドシート / LibreOffice で開けます'}
+            </span>
+          )}
 
           <button
             type="button"
             disabled={!canExport || exporting}
-            onClick={handleDownloadPdf}
+            onClick={handleDownload}
             className="inline-flex items-center gap-2 px-5 py-2 text-sm font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
           >
             {exporting ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                PDFを作成中...
+                {exportingLabel}
               </>
             ) : (
               <>
                 <Download className="w-4 h-4" />
-                PDFファイルをダウンロード
+                {downloadButtonLabel}
               </>
             )}
           </button>

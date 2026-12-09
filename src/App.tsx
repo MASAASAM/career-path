@@ -291,7 +291,7 @@ export default function App() {
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap shrink-0"
             >
               <FileText className="w-3.5 h-3.5 text-blue-700" />
-              PDF出力
+              PDF・Office出力
             </button>
             <button
               type="button"

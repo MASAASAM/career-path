@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { apiRequest, reorderEntitiesApi, saveKvSection, type WorkspaceResponse } from '../../lib/api.ts';
 import { downloadTextFile } from '../../lib/csv.ts';
+import { exportWorkspaceToOffice } from '../../lib/officeExport.ts';
 import { exportWorkspaceToPdf } from '../../lib/pdfExport.ts';
 import { moveItem, moveItemById, useDragReorder } from '../../lib/reorder.ts';
 import type { PlanTask, TailoredDocument, WorkspaceData } from '../../types.ts';
@@ -498,6 +499,7 @@ export function Step5Documents({ workspace, onSync, onError }: PhaseProps) {
   const [jobDescription, setJobDescription] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
+  const [wordBusy, setWordBusy] = useState(false);
   const [activeDocId, setActiveDocId] = useState<string | null>(workspace.documents[0]?.id ?? null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [editingMeta, setEditingMeta] = useState(false);
@@ -631,6 +633,20 @@ export function Step5Documents({ workspace, onSync, onError }: PhaseProps) {
     }
   };
 
+  const exportDocWord = async (doc: TailoredDocument) => {
+    setWordBusy(true);
+    try {
+      await exportWorkspaceToOffice('docx', {
+        scope: 'document',
+        documentId: doc.id,
+      });
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Word (.docx) の出力に失敗しました。');
+    } finally {
+      setWordBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-8">
       <form onSubmit={handleGenerate} className="space-y-4">
@@ -755,15 +771,24 @@ export function Step5Documents({ workspace, onSync, onError }: PhaseProps) {
                     type="button"
                     disabled={pdfBusy}
                     onClick={() => exportDocPdf(activeDoc)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md whitespace-nowrap disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md whitespace-nowrap shrink-0 disabled:opacity-50"
                   >
                     {pdfBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
                     PDF出力
                   </button>
                   <button
                     type="button"
+                    disabled={wordBusy}
+                    onClick={() => exportDocWord(activeDoc)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md whitespace-nowrap shrink-0 disabled:opacity-50"
+                  >
+                    {wordBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                    Word出力
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => exportDocMarkdown(activeDoc)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md whitespace-nowrap shrink-0"
                   >
                     <Download className="w-3.5 h-3.5" />
                     Markdown出力

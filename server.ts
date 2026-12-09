@@ -62,6 +62,9 @@ import {
   generateTailoredDocuments,
   generateTrackerAdvice,
 } from './server/gemini.ts';
+import { normalizeOfficeExportOptions } from './server/exportShared.ts';
+import { generateExcelBuffer } from './server/excelExport.ts';
+import { generateWordBuffer } from './server/wordExport.ts';
 import { createEmptyWorkspace, STEPS } from './src/constants/steps.ts';
 import type { ReorderableEntity, StepId, WorkspaceData } from './src/types.ts';
 
@@ -736,6 +739,63 @@ async function startServer() {
       res.json({ workspace: getWorkspace(), stats: getDatabaseStats() });
     } catch (err) {
       res.status(500).json({ error: formatError(err) });
+    }
+  });
+
+  // ---- MS Word (.docx) & MS Excel (.xlsx) Export ----
+  const buildOfficeDisposition = (fileName: string, fallbackAscii: string): string => {
+    const encoded = encodeURIComponent(fileName).replace(
+      /[!'()*]/g,
+      (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`
+    );
+    return `attachment; filename="${fallbackAscii}"; filename*=UTF-8''${encoded}`;
+  };
+
+  app.post('/api/export/docx', async (req, res) => {
+    try {
+      const options = normalizeOfficeExportOptions(req.body);
+      const workspace = getWorkspace();
+      if (options.scope === 'document' && workspace.documents.length === 0) {
+        res.status(400).json({ error: '出力対象の応募書類がありません。ステップ5で作成してください。' });
+        return;
+      }
+      const { buffer, fileName } = await generateWordBuffer(workspace, options);
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      );
+      res.setHeader('Content-Disposition', buildOfficeDisposition(fileName, 'careerforge_report.docx'));
+      res.setHeader('X-Export-Filename', encodeURIComponent(fileName));
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(buffer);
+    } catch (err) {
+      const msg = formatError(err);
+      const status = msg.includes('応募書類がありません') ? 400 : 500;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  app.post('/api/export/xlsx', async (req, res) => {
+    try {
+      const options = normalizeOfficeExportOptions(req.body);
+      const workspace = getWorkspace();
+      if (options.scope === 'document' && workspace.documents.length === 0) {
+        res.status(400).json({ error: '出力対象の応募書類がありません。ステップ5で作成してください。' });
+        return;
+      }
+      const { buffer, fileName } = await generateExcelBuffer(workspace, options);
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader('Content-Disposition', buildOfficeDisposition(fileName, 'careerforge_report.xlsx'));
+      res.setHeader('X-Export-Filename', encodeURIComponent(fileName));
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(buffer);
+    } catch (err) {
+      const msg = formatError(err);
+      const status = msg.includes('応募書類がありません') ? 400 : 500;
+      res.status(status).json({ error: msg });
     }
   });
 

@@ -5,6 +5,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FileSpreadsheet,
   Loader2,
   Pencil,
   Plus,
@@ -23,6 +24,7 @@ import {
   downloadTextFile,
   parseCsvApplications,
 } from '../../lib/csv.ts';
+import { exportWorkspaceToOffice } from '../../lib/officeExport.ts';
 import { moveItem, moveItemById, useDragReorder } from '../../lib/reorder.ts';
 import type {
   ApplicationPriority,
@@ -99,6 +101,7 @@ export function Step7Tracker({ workspace, onSync, onError }: PhaseProps) {
     notes: '',
   });
   const [tsvCopied, setTsvCopied] = useState(false);
+  const [excelBusy, setExcelBusy] = useState(false);
   const [aiAdvice, setAiAdvice] = useState<string | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
 
@@ -220,6 +223,20 @@ export function Step7Tracker({ workspace, onSync, onError }: PhaseProps) {
     downloadTextFile(`job_applications_${stamp}.csv`, csv, 'text/csv;charset=utf-8');
   };
 
+  const handleExportExcel = async () => {
+    setExcelBusy(true);
+    try {
+      await exportWorkspaceToOffice('xlsx', {
+        scope: 'current',
+        activeStep: 7,
+      });
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Excel (.xlsx) の出力に失敗しました。');
+    } finally {
+      setExcelBusy(false);
+    }
+  };
+
   const handleCopyTsv = () => {
     navigator.clipboard.writeText(applicationsToTsv(workspace.applications));
     setTsvCopied(true);
@@ -300,6 +317,19 @@ export function Step7Tracker({ workspace, onSync, onError }: PhaseProps) {
           >
             {tsvCopied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Table2 className="w-3.5 h-3.5" />}
             {tsvCopied ? 'シート貼付用TSVをコピー済' : 'Googleスプレッドシートへ貼付コピー'}
+          </button>
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            disabled={excelBusy || workspace.applications.length === 0}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            {excelBusy ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+            )}
+            Excel出力
           </button>
           <button
             type="button"
